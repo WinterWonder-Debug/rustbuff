@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to upload built assets to (optional)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -150,8 +155,9 @@ jobs:
           cp "$rpm" upload/rustbuff-linux-x64.rpm
           cp "$appimage" upload/rustbuff-linux-x64.AppImage
           chmod +x upload/rustbuff-linux-x64.AppImage
-          dpkg-deb -c upload/rustbuff-linux-x64.deb | grep -q -- '-rwxr-xr-x .*usr/bin/rustbuff-cli'
-          dpkg-deb -c upload/rustbuff-linux-x64.deb | grep -q 'usr/share/applications/rustbuff-cli.desktop'
+          dpkg-deb -c upload/rustbuff-linux-x64.deb > staging/deb-contents.txt
+          grep -q -- '-rwxr-xr-x .*usr/bin/rustbuff-cli' staging/deb-contents.txt
+          grep -q 'usr/share/applications/rustbuff-cli.desktop' staging/deb-contents.txt
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
@@ -164,7 +170,7 @@ jobs:
 
   publish:
     name: Publish release assets
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -174,5 +180,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: release-assets/*
           overwrite_files: true
