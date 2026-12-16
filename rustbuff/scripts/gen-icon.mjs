@@ -141,3 +141,71 @@ const png = Buffer.concat([
 ]);
 writeFileSync(join(outDir, "icon.png"), png);
 console.log("wrote", join(outDir, "icon.png"), png.length, "bytes");
+
+// High-resolution source icon (1024x1024) for `tauri icon` to generate
+// macOS .icns, Linux PNG sizes, and multi-size Windows .ico files.
+const S = 1024;
+const SS = 4;
+function insideRoundRect(gx, gy) {
+  const inset = 1;
+  const radius = 6;
+  const min = inset;
+  const max = 32 - inset;
+  if (gx < min || gx > max || gy < min || gy > max) return false;
+  const cx = gx < min + radius ? min + radius : gx > max - radius ? max - radius : gx;
+  const cy = gy < min + radius ? min + radius : gy > max - radius ? max - radius : gy;
+  return (gx - cx) ** 2 + (gy - cy) ** 2 <= radius ** 2;
+}
+function insideLetter(gx, gy) {
+  const stem = gx >= 9 && gx < 13 && gy >= 7 && gy < 25;
+  const top = gx >= 9 && gx < 22 && gy >= 7 && gy < 11;
+  const mid = gx >= 9 && gx < 20 && gy >= 14 && gy < 18;
+  const bowl = gx >= 19 && gx < 23 && gy >= 7 && gy < 18;
+  const xmin = 13.5 + (gy - 17) * 0.8;
+  const leg = gy >= 17 && gy < 25 && gx >= xmin && gx < xmin + 4;
+  return stem || top || mid || bowl || leg;
+}
+const bigRaw = Buffer.alloc(S * (1 + S * 4));
+for (let py = 0; py < S; py++) {
+  const rowStart = py * (1 + S * 4);
+  bigRaw[rowStart] = 0;
+  for (let px = 0; px < S; px++) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let sy = 0; sy < SS; sy++) {
+      for (let sx = 0; sx < SS; sx++) {
+        const gx = ((px + (sx + 0.5) / SS) / S) * 32;
+        const gy = ((py + (sy + 0.5) / SS) / S) * 32;
+        if (!insideRoundRect(gx, gy)) continue;
+        a += 1;
+        if (insideLetter(gx, gy)) {
+          r += 255; g += 255; b += 255;
+        } else {
+          const t = gy / 32;
+          r += 37 + t * (124 - 37);
+          g += 99 + t * (58 - 99);
+          b += 235 + t * (237 - 235);
+        }
+      }
+    }
+    const total = SS * SS;
+    const o = rowStart + 1 + px * 4;
+    bigRaw[o] = Math.round(r / total);
+    bigRaw[o + 1] = Math.round(g / total);
+    bigRaw[o + 2] = Math.round(b / total);
+    bigRaw[o + 3] = Math.round((a / total) * 255);
+  }
+}
+const bigIhdr = Buffer.alloc(13);
+bigIhdr.writeUInt32BE(S, 0);
+bigIhdr.writeUInt32BE(S, 4);
+bigIhdr[8] = 8;
+bigIhdr[9] = 6;
+const bigPng = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  chunk("IHDR", bigIhdr),
+  chunk("IDAT", deflateSync(bigRaw)),
+  chunk("IEND", Buffer.alloc(0)),
+]);
+const sourcePath = join(root, "app-icon.png");
+writeFileSync(sourcePath, bigPng);
+console.log("wrote", sourcePath, bigPng.length, "bytes");

@@ -18,10 +18,19 @@ jobs:
         include:
           - os: windows-latest
             name: windows-x64
-          - os: macos-latest
+            arch: x64
+          - os: windows-11-arm
+            name: windows-arm64
+            arch: arm64
+          - os: macos-15
             name: macos-arm64
+            arch: arm64
+          - os: macos-15-intel
+            name: macos-intel
+            arch: x64
           - os: ubuntu-22.04
             name: linux-x64
+            arch: x64
 
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +43,7 @@ jobs:
             build-essential curl wget file libssl-dev libgtk-3-dev \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
             librsvg2-dev libxdo-dev libayatana-appindicator3-dev patchelf \
+            libfuse2 \
             libxkbcommon-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libwayland-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev
@@ -43,42 +53,117 @@ jobs:
       - name: Build CLI client
         run: cargo build --release
 
-      - name: Build desktop shell
+      - name: Build desktop shell (Windows)
+        if: runner.os == 'Windows'
         working-directory: rustbuff
         run: cargo build --release
+
+      - name: Install Tauri CLI (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Build desktop shell bundle (macOS)
+        if: runner.os == 'macOS'
+        working-directory: rustbuff
+        run: tauri build --bundles app
+
+      - name: Build desktop shell bundles (Linux)
+        if: runner.os == 'Linux'
+        working-directory: rustbuff
+        run: tauri build --bundles deb,rpm,appimage
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/rustbuff-cli.exe dist/
-          Copy-Item rustbuff/target/release/rustbuff.exe dist/
-          Compress-Archive -Path dist/* -DestinationPath rustbuff-windows-x64.zip
+          New-Item -ItemType Directory -Force staging | Out-Null
+          Copy-Item target/release/rustbuff-cli.exe staging/
+          Copy-Item rustbuff/target/release/rustbuff.exe staging/
+          New-Item -ItemType Directory -Force upload | Out-Null
+          Compress-Archive -Path staging/* -DestinationPath "upload/rustbuff-windows-${{ matrix.arch }}.zip"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          mkdir -p dist
-          cp target/release/rustbuff-cli dist/
-          cp rustbuff/target/release/rustbuff dist/
-          chmod +x dist/rustbuff-cli dist/rustbuff
-          tar -czf rustbuff-macos-arm64.tar.gz -C dist .
+          set -euo pipefail
+          APP="rustbuff/target/release/bundle/macos/Rustbuff.app"
+          test -d "$APP"
+          mkdir -p staging/dmg-root upload
+          cp -R "$APP" staging/dmg-root/
+
+          CLI_APP="staging/dmg-root/Rustbuff CLI.app"
+          mkdir -p "$CLI_APP/Contents/MacOS" "$CLI_APP/Contents/Resources"
+          cp target/release/rustbuff-cli "$CLI_APP/Contents/MacOS/rustbuff-cli"
+          chmod +x "$CLI_APP/Contents/MacOS/rustbuff-cli"
+          cp rustbuff/icons/icon.icns "$CLI_APP/Contents/Resources/icon.icns"
+          cat > "$CLI_APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleExecutable</key><string>rustbuff-cli</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundleIdentifier</key><string>com.rustbuff.cli</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>Rustbuff CLI</string>
+            <key>CFBundleDisplayName</key><string>Rustbuff CLI</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - "staging/dmg-root/Rustbuff.app"
+          codesign --force --deep --sign - "$CLI_APP"
+          ln -sf /Applications staging/dmg-root/Applications
+          hdiutil create -volname "Rustbuff" -srcfolder staging/dmg-root -ov -format UDZO "upload/rustbuff-macos-${ARCH}.dmg"
+
+          mkdir -p staging/raw
+          cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
+          chmod +x staging/raw/*
+          tar -czf "upload/rustbuff-macos-${ARCH}.tar.gz" -C staging/raw .
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
-          mkdir -p dist
-          cp target/release/rustbuff-cli dist/
-          cp rustbuff/target/release/rustbuff dist/
-          chmod +x dist/rustbuff-cli dist/rustbuff
-          tar -czf rustbuff-linux-x64.tar.gz -C dist .
+          set -euo pipefail
+          mkdir -p upload staging/raw
+          deb="$(find rustbuff/target/release/bundle/deb -name '*.deb' | head -n 1)"
+          rpm="$(find rustbuff/target/release/bundle/rpm -name '*.rpm' | head -n 1)"
+          appimage="$(find rustbuff/target/release/bundle/appimage -name '*.AppImage' | head -n 1)"
+          test -n "$deb"
+          test -n "$rpm"
+          test -n "$appimage"
+          cp "$deb" upload/rustbuff-linux-x64.deb
+          cp "$rpm" upload/rustbuff-linux-x64.rpm
+          cp "$appimage" upload/rustbuff-linux-x64.AppImage
+          chmod +x upload/rustbuff-linux-x64.AppImage
+          cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
+          chmod +x staging/raw/*
+          tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
 
-      - name: Upload assets to release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            rustbuff-windows-x64.zip
-            rustbuff-macos-arm64.tar.gz
-            rustbuff-linux-x64.tar.gz
+          name: rustbuff-${{ matrix.name }}
+          path: upload/*
+
+  publish:
+    name: Publish release assets
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          overwrite_files: true

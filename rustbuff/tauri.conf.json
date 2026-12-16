@@ -13,6 +13,38 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "Free Rust client for Freebuff",
+    "longDescription": "Rustbuff is a free Rust client for Freebuff. The desktop shell opens Freebuff in a small app window.",
+    "publisher": "Rustbuff",
+    "copyright": "Copyright (c) 2026 Rustbuff",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/rustbuff-cli": "../target/release/rustbuff-cli",
+          "/usr/share/applications/rustbuff-cli.desktop": "packaging/rustbuff-cli.desktop",
+          "/usr/share/icons/hicolor/256x256/apps/rustbuff-cli.png": "icons/128x128@2x.png"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/bin/rustbuff-cli": "../target/release/rustbuff-cli",
+          "/usr/share/applications/rustbuff-cli.desktop": "packaging/rustbuff-cli.desktop",
+          "/usr/share/icons/hicolor/256x256/apps/rustbuff-cli.png": "icons/128x128@2x.png"
+        }
+      }
+    }
   }
 }

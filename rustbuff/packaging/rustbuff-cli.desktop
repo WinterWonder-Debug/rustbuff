@@ -1,0 +1,8 @@
+[Desktop Entry]
+Categories=Development;
+Comment=Run the official Freebuff CLI in a desktop window
+Exec=rustbuff-cli
+Icon=rustbuff-cli
+Name=Rustbuff CLI
+Terminal=false
+Type=Application

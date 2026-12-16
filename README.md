@@ -26,6 +26,7 @@ Rustbuff is not affiliated with Freebuff or Codebuff. It uses the official Freeb
 
 - **WebView2 Runtime** for the desktop shell. It is included in Windows 11 and most Windows 10 systems. If it is missing, install it from Microsoft.
 - For the release zip: no Rust toolchain is needed.
+- Release zips are available for **x64** and **ARM64** PCs.
 - For building from source:
   - Rust stable **1.85 or newer** (the project uses Rust edition 2024). Install it from <https://rustup.rs>.
   - Visual Studio Build Tools with the **Desktop development with C++** workload (the MSVC linker).
@@ -33,21 +34,32 @@ Rustbuff is not affiliated with Freebuff or Codebuff. It uses the official Freeb
 
 ### macOS 11 or newer
 
-- For the release archive: no Rust toolchain is needed.
+- For the release DMG: no Rust toolchain is needed.
+- Release DMGs are available for **Apple Silicon (arm64)** and **Intel (x64)** Macs.
+- Open the DMG, then drag **Rustbuff** and **Rustbuff CLI** to Applications.
+- The apps are not notarized with an Apple Developer certificate. If macOS blocks an app, right-click it and choose **Open**.
 - For building from source:
   - Xcode Command Line Tools: `xcode-select --install`
   - Rust stable **1.85 or newer** from <https://rustup.rs>.
   - Git (optional).
 
-The release archive is built for Apple Silicon (arm64). Intel Macs can build from source with `cargo build --release`.
-
 ### Linux
 
-- For the release archive, install the WebKitGTK 4.1 and GTK 3 runtime libraries. On Ubuntu / Debian:
+- For the release packages, install the WebKitGTK 4.1 and GTK 3 runtime libraries. On Ubuntu / Debian:
 
   ```sh
   sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 librsvg2-2
   ```
+
+- Use the `.deb` (Debian / Ubuntu) or `.rpm` (Fedora / RHEL) package to install both apps with menu entries:
+
+  ```sh
+  sudo apt install ./rustbuff-linux-x64.deb
+  # or
+  sudo dnf install ./rustbuff-linux-x64.rpm
+  ```
+
+- Or use the `.AppImage` to open the desktop shell without installing. You may need to allow it to run as a program in your file manager.
 
 - For building from source:
   - Rust stable **1.85 or newer** from <https://rustup.rs>.
@@ -105,23 +117,24 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1 -Remove
 
 ## Releases
 
-The **v0.1A** release page has prebuilt binaries for Windows, macOS, and Linux:
+The latest release page has prebuilt packages for Windows, macOS, and Linux:
 
-- `rustbuff-windows-x64.zip` — `rustbuff.exe` and `rustbuff-cli.exe`
-- `rustbuff-macos-arm64.tar.gz` — `rustbuff` and `rustbuff-cli`
-- `rustbuff-linux-x64.tar.gz` — `rustbuff` and `rustbuff-cli`
+- `rustbuff-windows-x64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for x64 Windows
+- `rustbuff-windows-arm64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for ARM64 Windows
+- `rustbuff-macos-arm64.dmg` — `Rustbuff.app` and `Rustbuff CLI.app` for Apple Silicon
+- `rustbuff-macos-intel.dmg` — `Rustbuff.app` and `Rustbuff CLI.app` for Intel Macs
+- `rustbuff-macos-arm64.tar.gz` / `rustbuff-macos-intel.tar.gz` — raw binaries for macOS
+- `rustbuff-linux-x64.deb` — Debian / Ubuntu package with both apps and menu entries
+- `rustbuff-linux-x64.rpm` — Fedora / RHEL package with both apps and menu entries
+- `rustbuff-linux-x64.AppImage` — portable desktop shell
+- `rustbuff-linux-x64.tar.gz` — raw binaries for Linux
 
-On macOS and Linux, make the files executable after extracting:
+On macOS, the apps are not notarized. If Gatekeeper blocks one after you copy it to Applications, right-click the app and choose **Open**.
+
+On Linux, the `.AppImage` may need execute permission before it opens:
 
 ```sh
-chmod +x rustbuff rustbuff-cli
-```
-
-On macOS, unsigned binaries may be blocked by Gatekeeper. Right-click the file and choose **Open**, or run:
-
-```sh
-xattr -dr com.apple.quarantine rustbuff
-xattr -dr com.apple.quarantine rustbuff-cli
+chmod +x rustbuff-linux-x64.AppImage
 ```
 
 ## Sign-in notes
