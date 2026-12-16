@@ -22,6 +22,8 @@ Rustbuff is not affiliated with Freebuff or Codebuff. It uses the official Freeb
 
   If `freebuff` is not on your `PATH`, set the `FREEBUFF_BIN` environment variable to the full path of the `freebuff` launcher.
 
+  When Rustbuff CLI is opened from the macOS or Linux app icon, it also looks for `freebuff` and `node` in common npm, Homebrew, Volta, nvm, and `/usr/local/bin` folders. It passes those folders to the child process in `PATH`.
+
 ### Windows 10 / 11
 
 - **WebView2 Runtime** for the desktop shell. It is included in Windows 11 and most Windows 10 systems. If it is missing, install it from Microsoft.

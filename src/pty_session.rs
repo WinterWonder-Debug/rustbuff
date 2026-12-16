@@ -30,6 +30,23 @@ impl CommandSpec {
         cb.env("TERM", "xterm-256color");
         cb.env("COLORTERM", "truecolor");
         cb.env("TERM_PROGRAM", "rustbuff");
+        #[cfg(unix)]
+        {
+            let mut preferred: Vec<PathBuf> = Vec::new();
+            if let Some(dir) = Path::new(&self.program).parent() {
+                if !dir.as_os_str().is_empty() {
+                    preferred.push(dir.to_path_buf());
+                }
+            }
+            if let Some(dir) = find_node().and_then(|p| p.parent().map(Path::to_path_buf)) {
+                if !preferred.contains(&dir) {
+                    preferred.push(dir);
+                }
+            }
+            if let Some(path) = effective_path_env(&preferred) {
+                cb.env("PATH", path);
+            }
+        }
         cb
     }
 }
@@ -184,9 +201,8 @@ impl Drop for Session {
     }
 }
 
-fn find_on_path(names: &[&str]) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
+fn find_in_dirs(names: &[&str], dirs: &[PathBuf]) -> Option<PathBuf> {
+    for dir in dirs {
         for name in names {
             let cand = dir.join(name);
             if cand.is_file() {
@@ -195,6 +211,37 @@ fn find_on_path(names: &[&str]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn find_on_path(names: &[&str]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        find_in_dirs(names, &effective_path_dirs())
+    }
+    #[cfg(windows)]
+    {
+        let path = std::env::var_os("PATH")?;
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        find_in_dirs(names, &dirs)
+    }
+}
+
+/// Locate the Node.js executable used by the npm freebuff launcher.
+pub fn find_node() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("FREEBUFF_NODE") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    #[cfg(windows)]
+    {
+        find_on_path(&["node.exe", "node"])
+    }
+    #[cfg(not(windows))]
+    {
+        find_on_path(&["node"])
+    }
 }
 
 /// Locate the official freebuff CLI launcher.
@@ -213,6 +260,198 @@ pub fn find_freebuff_shim() -> Option<PathBuf> {
     {
         find_on_path(&["freebuff"])
     }
+}
+
+#[cfg(any(unix, test))]
+fn push_unique_path(dirs: &mut Vec<PathBuf>, path: PathBuf) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    if !dirs.contains(&path) {
+        dirs.push(path);
+    }
+}
+
+#[cfg(any(unix, test))]
+fn node_version_key(name: &str) -> Vec<u64> {
+    name.trim_start_matches('v')
+        .split('.')
+        .map_while(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+#[cfg(any(unix, test))]
+fn nvm_node_bin_dirs(nvm_dir: &Path) -> Vec<PathBuf> {
+    let versions = nvm_dir.join("versions").join("node");
+    let Ok(entries) = std::fs::read_dir(&versions) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(Vec<u64>, String, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let key = node_version_key(&name);
+            (key, name, entry.path().join("bin"))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    found.into_iter().map(|(_, _, dir)| dir).collect()
+}
+
+#[cfg(any(unix, test))]
+fn npm_prefix_from_npmrc(home: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(home.join(".npmrc")).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "prefix" {
+            continue;
+        }
+        let value = value.trim().trim_matches('"').trim_matches('\'');
+        if value.is_empty() {
+            continue;
+        }
+        if value == "~" {
+            return Some(home.to_path_buf());
+        }
+        if let Some(rest) = value.strip_prefix("~/") {
+            return Some(home.join(rest));
+        }
+        if let Some(rest) = value.strip_prefix("$HOME/") {
+            return Some(home.join(rest));
+        }
+        return Some(PathBuf::from(value));
+    }
+    None
+}
+
+#[cfg(any(unix, test))]
+fn extra_unix_dirs(
+    home: Option<&Path>,
+    nvm_dir: Option<&Path>,
+    volta_home: Option<&Path>,
+    homebrew_prefix: Option<&Path>,
+    npm_prefix: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Some(prefix) = npm_prefix {
+        push_unique_path(&mut dirs, prefix.join("bin"));
+    }
+
+    let volta = volta_home
+        .map(Path::to_path_buf)
+        .or_else(|| home.map(|h| h.join(".volta")));
+    if let Some(volta) = volta {
+        push_unique_path(&mut dirs, volta.join("bin"));
+    }
+
+    if let Some(home) = home {
+        push_unique_path(&mut dirs, home.join(".npm-global").join("bin"));
+        push_unique_path(&mut dirs, home.join(".npm").join("bin"));
+        push_unique_path(&mut dirs, home.join("npm").join("bin"));
+        push_unique_path(&mut dirs, home.join(".local").join("bin"));
+    }
+
+    let nvm = nvm_dir
+        .map(Path::to_path_buf)
+        .or_else(|| home.map(|h| h.join(".nvm")));
+    if let Some(nvm) = nvm {
+        push_unique_path(&mut dirs, nvm.join("current").join("bin"));
+        for dir in nvm_node_bin_dirs(&nvm) {
+            push_unique_path(&mut dirs, dir);
+        }
+    }
+
+    let mut brew_roots: Vec<PathBuf> = Vec::new();
+    if let Some(prefix) = homebrew_prefix {
+        brew_roots.push(prefix.to_path_buf());
+    }
+    if let Some(home) = home {
+        brew_roots.push(home.join(".linuxbrew"));
+    }
+    brew_roots.push(PathBuf::from("/opt/homebrew"));
+    brew_roots.push(PathBuf::from("/home/linuxbrew/.linuxbrew"));
+    for root in brew_roots {
+        push_unique_path(&mut dirs, root.join("bin"));
+        push_unique_path(&mut dirs, root.join("sbin"));
+    }
+
+    for dir in [
+        "/usr/local/bin",
+        "/usr/local/sbin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ] {
+        push_unique_path(&mut dirs, PathBuf::from(dir));
+    }
+
+    dirs
+}
+
+#[cfg(unix)]
+fn effective_path_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            push_unique_path(&mut dirs, dir);
+        }
+    }
+
+    for var in ["FREEBUFF_BIN", "FREEBUFF_NODE"] {
+        if let Some(value) = std::env::var_os(var) {
+            let path = PathBuf::from(value);
+            if let Some(parent) = path.parent() {
+                push_unique_path(&mut dirs, parent.to_path_buf());
+            }
+        }
+    }
+    if let Some(value) = std::env::var_os("NVM_BIN") {
+        push_unique_path(&mut dirs, PathBuf::from(value));
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let nvm_dir = std::env::var_os("NVM_DIR").map(PathBuf::from);
+    let volta_home = std::env::var_os("VOLTA_HOME").map(PathBuf::from);
+    let homebrew_prefix = std::env::var_os("HOMEBREW_PREFIX").map(PathBuf::from);
+    let npm_prefix = std::env::var_os("NPM_CONFIG_PREFIX")
+        .or_else(|| std::env::var_os("npm_config_prefix"))
+        .map(PathBuf::from)
+        .or_else(|| home.as_deref().and_then(npm_prefix_from_npmrc));
+
+    for dir in extra_unix_dirs(
+        home.as_deref(),
+        nvm_dir.as_deref(),
+        volta_home.as_deref(),
+        homebrew_prefix.as_deref(),
+        npm_prefix.as_deref(),
+    ) {
+        push_unique_path(&mut dirs, dir);
+    }
+
+    dirs
+}
+
+#[cfg(unix)]
+fn effective_path_env(preferred: &[PathBuf]) -> Option<OsString> {
+    let mut dirs = effective_path_dirs();
+    for dir in preferred.iter().rev() {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        dirs.retain(|d| d != dir);
+        dirs.insert(0, dir.clone());
+    }
+    std::env::join_paths(dirs).ok()
 }
 
 /// What to run: the normal TUI, a resumed chat, or the login flow.
@@ -263,8 +502,9 @@ fn spec_with(cwd: &Path, cli_args: Vec<OsString>, label: String) -> Result<Comma
             .map(|dir| dir.join("node_modules").join("freebuff").join("index.js"))
             .filter(|p| p.is_file());
         if let Some(script) = script {
-            let node =
-                std::env::var_os("FREEBUFF_NODE").unwrap_or_else(|| OsString::from("node"));
+            let node = find_node()
+                .map(PathBuf::into_os_string)
+                .unwrap_or_else(|| OsString::from("node"));
             let mut args = vec![script.into_os_string()];
             args.extend(cli_args);
             return Ok(CommandSpec {
@@ -351,6 +591,91 @@ mod tests {
         let session = Session::spawn(&spec, 80, 24, Arc::new(|| {})).expect("spawn pty");
         let (seen, _) = drain_for(&session, Duration::from_secs(15));
         assert!(seen.contains("pty-ok"), "PTY output was: {seen:?}");
+    }
+
+    fn test_home(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustbuff-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn fallback_dirs_include_common_locations_and_find_programs() {
+        let home = test_home("fallback-dirs");
+        let freebuff_dir = home.join(".npm-global").join("bin");
+        let volta_dir = home.join(".volta").join("bin");
+        let nvm = home.join(".nvm");
+        let nvm_old = nvm.join("versions").join("node").join("v18.20.0").join("bin");
+        let nvm_new = nvm.join("versions").join("node").join("v22.5.1").join("bin");
+        std::fs::create_dir_all(&freebuff_dir).unwrap();
+        std::fs::create_dir_all(&volta_dir).unwrap();
+        std::fs::create_dir_all(&nvm_old).unwrap();
+        std::fs::create_dir_all(&nvm_new).unwrap();
+        std::fs::write(freebuff_dir.join("freebuff"), b"fake freebuff").unwrap();
+        std::fs::write(volta_dir.join("node"), b"fake node").unwrap();
+
+        let dirs = extra_unix_dirs(Some(&home), None, None, None, None);
+        for expected in [
+            home.join(".npm-global").join("bin"),
+            home.join(".npm").join("bin"),
+            home.join(".volta").join("bin"),
+            home.join(".local").join("bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+        ] {
+            assert!(dirs.contains(&expected), "missing {expected:?} in {dirs:?}");
+        }
+
+        let old_pos = dirs.iter().position(|d| d == &nvm_old).expect("old nvm dir");
+        let new_pos = dirs.iter().position(|d| d == &nvm_new).expect("new nvm dir");
+        assert!(new_pos < old_pos, "newest nvm version should come first: {dirs:?}");
+
+        assert_eq!(
+            find_in_dirs(&["freebuff"], &dirs),
+            Some(freebuff_dir.join("freebuff"))
+        );
+        assert_eq!(find_in_dirs(&["node"], &dirs), Some(volta_dir.join("node")));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn npmrc_prefix_and_toolchain_overrides_are_used() {
+        let home = test_home("npmrc-prefix");
+        std::fs::write(
+            home.join(".npmrc"),
+            "registry=https://registry.npmjs.org/\nprefix = ~/.npm-custom\n",
+        )
+        .unwrap();
+        assert_eq!(
+            npm_prefix_from_npmrc(&home),
+            Some(home.join(".npm-custom"))
+        );
+
+        let nvm = home.join("custom-nvm");
+        let volta = home.join("custom-volta");
+        let brew = home.join("custom-brew");
+        let npm = home.join(".npm-custom");
+        let nvm_bin = nvm.join("versions").join("node").join("v22.1.0").join("bin");
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+        let dirs = extra_unix_dirs(
+            Some(&home),
+            Some(&nvm),
+            Some(&volta),
+            Some(&brew),
+            Some(&npm),
+        );
+        for expected in [
+            npm.join("bin"),
+            volta.join("bin"),
+            brew.join("bin"),
+            nvm_bin,
+        ] {
+            assert!(dirs.contains(&expected), "missing {expected:?} in {dirs:?}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
