@@ -48,7 +48,7 @@ jobs:
             build-essential curl wget file libssl-dev libgtk-3-dev \
             libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
             librsvg2-dev libxdo-dev libayatana-appindicator3-dev patchelf \
-            libfuse2 \
+            libfuse2 rpm \
             libxkbcommon-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libwayland-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev
@@ -163,6 +163,9 @@ jobs:
           dpkg-deb -c upload/rustbuff-linux-x64.deb > staging/deb-contents.txt
           grep -q -- '-rwxr-xr-x .*usr/bin/rustbuff-cli' staging/deb-contents.txt
           grep -q 'usr/share/applications/rustbuff-cli.desktop' staging/deb-contents.txt
+          rpm -qpl upload/rustbuff-linux-x64.rpm > staging/rpm-contents.txt
+          grep -Eq '(^|/)usr/bin/rustbuff-cli$' staging/rpm-contents.txt
+          grep -Eq '(^|/)usr/share/applications/rustbuff-cli.desktop$' staging/rpm-contents.txt
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
