@@ -262,6 +262,56 @@ pub fn find_freebuff_shim() -> Option<PathBuf> {
     }
 }
 
+/// Locate npm, used by the setup helper to install the freebuff CLI.
+pub fn find_npm() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        find_on_path(&["npm.cmd", "npm.exe", "npm.bat"])
+    }
+    #[cfg(not(windows))]
+    {
+        find_on_path(&["npm"])
+    }
+}
+
+/// Paths the CLI found, plus the PATH passed to child processes.
+#[derive(Clone, Debug, Default)]
+pub struct SetupStatus {
+    pub freebuff: Option<PathBuf>,
+    pub node: Option<PathBuf>,
+    pub npm: Option<PathBuf>,
+    pub path: String,
+}
+
+impl SetupStatus {
+    pub fn ready(&self) -> bool {
+        self.freebuff.is_some() && self.node.is_some()
+    }
+}
+
+fn path_env_display() -> String {
+    #[cfg(unix)]
+    {
+        let dirs = effective_path_dirs();
+        std::env::join_paths(dirs)
+            .map(|p| PathBuf::from(p).display().to_string())
+            .unwrap_or_default()
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("PATH").unwrap_or_default()
+    }
+}
+
+pub fn setup_status() -> SetupStatus {
+    SetupStatus {
+        freebuff: find_freebuff_shim(),
+        node: find_node(),
+        npm: find_npm(),
+        path: path_env_display(),
+    }
+}
+
 #[cfg(any(unix, test))]
 fn push_unique_path(dirs: &mut Vec<PathBuf>, path: PathBuf) {
     if path.as_os_str().is_empty() {
@@ -460,6 +510,7 @@ pub enum Launch {
     Tui,
     Resume(String),
     Login,
+    InstallFreebuff,
 }
 
 /// Build the launch spec for a TUI, a resumed chat, or the login flow.
@@ -484,6 +535,44 @@ pub fn build_spec_for(cwd: &Path, launch: &Launch) -> Result<CommandSpec, String
             format!("freebuff --continue {id}"),
         ),
         Launch::Login => spec_with(cwd, vec![OsString::from("login")], "freebuff login".to_string()),
+        Launch::InstallFreebuff => install_freebuff_spec(cwd),
+    }
+}
+
+fn install_freebuff_spec(cwd: &Path) -> Result<CommandSpec, String> {
+    let npm = find_npm().ok_or_else(|| {
+        "npm not found. Install Node.js 18 or newer from https://nodejs.org, then try again."
+            .to_string()
+    })?;
+    Ok(install_spec_with(cwd, npm))
+}
+
+fn install_spec_with(cwd: &Path, npm: PathBuf) -> CommandSpec {
+    let npm_args = ["install", "-g", "freebuff"];
+    #[cfg(windows)]
+    {
+        let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| OsString::from("cmd.exe"));
+        let mut args = vec![
+            OsString::from("/d"),
+            OsString::from("/c"),
+            npm.into_os_string(),
+        ];
+        args.extend(npm_args.iter().map(OsString::from));
+        CommandSpec {
+            program: comspec,
+            args,
+            cwd: cwd.to_path_buf(),
+            label: "npm install -g freebuff".into(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        CommandSpec {
+            program: npm.into_os_string(),
+            args: npm_args.iter().map(OsString::from).collect(),
+            cwd: cwd.to_path_buf(),
+            label: "npm install -g freebuff".into(),
+        }
     }
 }
 
@@ -676,6 +765,21 @@ mod tests {
             assert!(dirs.contains(&expected), "missing {expected:?} in {dirs:?}");
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn install_spec_runs_npm_global_install() {
+        let spec = install_spec_with(
+            &std::env::current_dir().unwrap(),
+            PathBuf::from("npm-custom"),
+        );
+        let args: Vec<String> = spec.args.iter().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(spec.label, "npm install -g freebuff");
+        assert!(
+            args.windows(3)
+                .any(|w| w[0] == "install" && w[1] == "-g" && w[2] == "freebuff"),
+            "args: {args:?}"
+        );
     }
 
     #[test]

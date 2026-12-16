@@ -3,3 +3,5 @@
 /rustbuff/gen/
 .freebuff/
 .cloud-attachments/
+/rustbuff/keys/
+/rustbuff/target-nsis-test/

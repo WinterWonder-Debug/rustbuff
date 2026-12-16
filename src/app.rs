@@ -51,6 +51,23 @@ fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 fn save_paste_image(img: &egui::ColorImage) -> Option<PathBuf> {
     let dir = std::env::temp_dir().join("rustbuff");
     fs::create_dir_all(&dir).ok()?;
@@ -221,6 +238,7 @@ pub struct BuffApp {
     auto_started: bool,
     auto_login_tried: bool,
     logging_in: bool,
+    installing_freebuff: bool,
     awaiting_busy: Option<Instant>,
     queued: VecDeque<String>,
     screen_changed_at: Instant,
@@ -248,6 +266,13 @@ pub struct BuffApp {
     // Terminal selection
     sel_anchor: Option<(u16, u16)>,
     selection: Option<((u16, u16), (u16, u16))>,
+
+    // First-run setup + diagnostics
+    setup_open: bool,
+    setup: pty_session::SetupStatus,
+    diagnostics_open: bool,
+    event_log: Vec<String>,
+    started_at: Instant,
 }
 
 impl BuffApp {
@@ -262,7 +287,8 @@ impl BuffApp {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         let (cols, rows) = (120u16, 35u16);
         let parser = vt100::Parser::new(nz(rows), nz(cols), SCROLLBACK_ROWS);
-        Self {
+        let setup = pty_session::setup_status();
+        let mut app = Self {
             settings,
             settings_dirty: false,
             last_save: Instant::now(),
@@ -291,6 +317,7 @@ impl BuffApp {
             auto_started: false,
             auto_login_tried: false,
             logging_in: false,
+            installing_freebuff: false,
             awaiting_busy: None,
             queued: VecDeque::new(),
             screen_changed_at: Instant::now(),
@@ -312,7 +339,72 @@ impl BuffApp {
             chat_list_loaded_at: None,
             sel_anchor: None,
             selection: None,
+            setup_open: false,
+            setup,
+            diagnostics_open: false,
+            event_log: Vec::new(),
+            started_at: Instant::now(),
+        };
+        app.log_event(format!(
+            "Rustbuff CLI v{} started ({} {})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+        app.log_event(format!(
+            "freebuff={:?}; node={:?}; npm={:?}",
+            app.setup.freebuff, app.setup.node, app.setup.npm
+        ));
+        app
+    }
+
+    fn log_event(&mut self, message: impl Into<String>) {
+        let stamp = format!("{:>6.1}s", self.started_at.elapsed().as_secs_f32());
+        self.event_log.push(format!("{stamp} {}", message.into()));
+        if self.event_log.len() > 200 {
+            self.event_log.remove(0);
         }
+    }
+
+    fn refresh_setup(&mut self) {
+        self.setup = pty_session::setup_status();
+    }
+
+    fn setup_report(&self) -> String {
+        let show = |p: &Option<PathBuf>| {
+            p.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "not found".to_string())
+        };
+        let mut out = String::new();
+        out.push_str(&format!(
+            "Rustbuff CLI {}\nOS: {} {}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+        out.push_str(&format!("freebuff: {}\n", show(&self.setup.freebuff)));
+        out.push_str(&format!("node: {}\n", show(&self.setup.node)));
+        out.push_str(&format!("npm: {}\n", show(&self.setup.npm)));
+        out.push_str(&format!("Working folder: {}\n", self.cwd.display()));
+        out.push_str(&format!("Config folder: {}\n", settings::config_dir().display()));
+        out.push_str(&format!(
+            "Session: {}; last status: {}\n",
+            if self.running { "running" } else { "stopped" },
+            self.status
+        ));
+        out.push_str(&format!("PATH for child processes:\n{}\n", self.setup.path));
+        out.push_str("Recent events:\n");
+        if self.event_log.is_empty() {
+            out.push_str("  (none)\n");
+        } else {
+            for line in &self.event_log {
+                out.push_str("  ");
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        out
     }
 
     fn save_now(&mut self) {
@@ -346,14 +438,25 @@ impl BuffApp {
 
     fn start_session(&mut self, ctx: &Context, launch: Launch) {
         self.stop_inner();
+        self.log_event(format!("Launch requested: {launch:?}"));
         let spec = match pty_session::build_spec_for(&self.cwd, &launch) {
             Ok(s) => s,
             Err(e) => {
                 self.running = false;
+                self.log_event(format!("Launch error: {e}"));
+                self.refresh_setup();
+                if !self.setup.ready() {
+                    self.setup_open = true;
+                }
                 self.status = e;
                 return;
             }
         };
+        self.log_event(format!(
+            "Resolved command: {} ({})",
+            spec.program.to_string_lossy(),
+            spec.label
+        ));
         let chats = manicode::chats_dir(&self.cwd);
         self.chats_before = manicode::snapshot(&chats);
         self.active_chat = match &launch {
@@ -391,12 +494,17 @@ impl BuffApp {
                 self.running = true;
                 self.session_launch = Some(launch.clone());
                 self.logging_in = matches!(launch, Launch::Login);
+                self.installing_freebuff = matches!(launch, Launch::InstallFreebuff);
                 self.parser = vt100::Parser::new(nz(self.rows), nz(self.cols), SCROLLBACK_ROWS);
                 self.auto_started = true;
+                self.log_event(format!("Session started: {}", spec.label));
                 if self.logging_in {
                     self.status =
                         "Sign in: follow the prompts in the terminal. Freebuff restarts after login."
                             .into();
+                    self.view = ViewMode::Terminal;
+                } else if self.installing_freebuff {
+                    self.status = "Installing freebuff with npm…".into();
                     self.view = ViewMode::Terminal;
                 } else {
                     self.status = format!("Starting: {}", spec.label);
@@ -405,15 +513,25 @@ impl BuffApp {
             Err(e) => {
                 self.running = false;
                 self.logging_in = false;
+                self.installing_freebuff = false;
+                self.log_event(format!("Spawn failed: {e}"));
+                self.refresh_setup();
+                if !self.setup.ready() {
+                    self.setup_open = true;
+                }
                 self.status = e;
             }
         }
     }
 
     fn stop_inner(&mut self) {
+        if self.running {
+            self.log_event("Session stopped");
+        }
         drop(self.session.take());
         self.running = false;
         self.logging_in = false;
+        self.installing_freebuff = false;
         self.pending_enter_at = None;
         self.awaiting_busy = None;
         self.session_launch = None;
@@ -434,6 +552,21 @@ impl BuffApp {
             match ev {
                 SessionEvent::Output(bytes) => self.parser.process(&bytes),
                 SessionEvent::Exited(msg) => {
+                    self.log_event(format!("Session exited: {msg}"));
+                    if self.installing_freebuff {
+                        self.installing_freebuff = false;
+                        self.running = false;
+                        self.refresh_setup();
+                        if self.setup.freebuff.is_some() {
+                            self.status = "freebuff installed. Press Start Freebuff.".into();
+                            self.setup_open = false;
+                        } else {
+                            self.status =
+                                "freebuff install did not finish. Check the Terminal view.".into();
+                            self.setup_open = true;
+                        }
+                        return;
+                    }
                     if self.logging_in {
                         self.logging_in = false;
                         self.status = "Login finished. Starting Freebuff…".into();
@@ -441,6 +574,7 @@ impl BuffApp {
                         return;
                     }
                     self.running = false;
+                    self.refresh_setup();
                     self.status = format!("Freebuff exited ({msg})");
                 }
             }
@@ -468,6 +602,7 @@ impl BuffApp {
     fn poll_backend(&mut self, ctx: &Context) {
         if self.running
             && !self.logging_in
+            && !self.installing_freebuff
             && self.parser.screen().scrollback() == 0
         {
             let rows: Vec<String> = self
@@ -555,6 +690,7 @@ impl BuffApp {
     fn poll_chat(&mut self) {
         if self.running
             && !self.logging_in
+            && !self.installing_freebuff
             && !matches!(
                 self.session_launch,
                 Some(Launch::Resume(_)) | Some(Launch::Login)
@@ -979,6 +1115,13 @@ impl BuffApp {
             if ui.button("Files (Ctrl+P)").clicked() {
                 self.open_palette(ctx);
             }
+            if ui.button("Setup").clicked() {
+                self.refresh_setup();
+                self.setup_open = true;
+            }
+            if ui.button("Diagnostics").clicked() {
+                self.diagnostics_open = true;
+            }
             if ui.button("Copy screen").clicked() {
                 ctx.copy_text(terminal::screen_text(self.parser.screen(), self.cols));
             }
@@ -1003,6 +1146,184 @@ impl BuffApp {
             }
         });
         ui.add_space(4.0);
+    }
+
+    fn setup_window(&mut self, ctx: &Context) {
+        if !self.setup_open {
+            return;
+        }
+        let mut open = self.setup_open;
+        let status = self.setup.clone();
+        let installing = self.installing_freebuff;
+        let mut recheck = false;
+        let mut install = false;
+        let mut copy_cmd = false;
+        let mut open_node = false;
+        let mut open_diag = false;
+        egui::Window::new("Setup helper")
+            .open(&mut open)
+            .default_width(640.0)
+            .show(ctx, |ui| {
+                ui.heading("First-run setup");
+                ui.label("Rustbuff CLI needs Node.js 18 or newer and the official freebuff CLI.");
+                ui.add_space(6.0);
+                let path_line = |ui: &mut Ui, name: &str, found: &Option<PathBuf>| {
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("{name}:"));
+                        match found {
+                            Some(p) => ui.colored_label(
+                                Color32::from_rgb(120, 220, 160),
+                                format!("found — {}", p.display()),
+                            ),
+                            None => ui.colored_label(Color32::from_rgb(240, 150, 90), "not found"),
+                        };
+                    });
+                };
+                path_line(ui, "Node.js", &status.node);
+                path_line(ui, "npm", &status.npm);
+                path_line(ui, "freebuff", &status.freebuff);
+                ui.add_space(6.0);
+                if status.node.is_none() {
+                    ui.label("Install Node.js 18 or newer. It includes npm. Then press Check again.");
+                    if ui.button("Open nodejs.org").clicked() {
+                        open_node = true;
+                    }
+                } else if !status.ready() {
+                    ui.label("Install the official freebuff CLI:");
+                    ui.add(egui::Label::new(
+                        RichText::new("npm install -g freebuff").monospace(),
+                    ));
+                } else {
+                    ui.colored_label(
+                        Color32::from_rgb(120, 220, 160),
+                        "Everything is ready. Close this window and press Start Freebuff.",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Copy command").clicked() {
+                        copy_cmd = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            status.npm.is_some() && !installing,
+                            egui::Button::new("Install freebuff"),
+                        )
+                        .clicked()
+                    {
+                        install = true;
+                    }
+                    if ui
+                        .add_enabled(!installing, egui::Button::new("Check again"))
+                        .clicked()
+                    {
+                        recheck = true;
+                    }
+                    if ui.button("Diagnostics").clicked() {
+                        open_diag = true;
+                    }
+                });
+                if installing {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Installing freebuff in the Terminal view…");
+                    });
+                }
+                if !status.ready() && !installing {
+                    ui.separator();
+                    ui.weak(
+                        "If automatic install does not work, run the command in a terminal. On macOS and Linux, Rustbuff also searches npm, Homebrew, Volta, nvm, and /usr/local/bin folders.",
+                    );
+                }
+            });
+        self.setup_open = open;
+        if recheck {
+            self.refresh_setup();
+            self.log_event("Setup paths rechecked");
+            if self.setup.ready() {
+                self.status = "Setup ready. Press Start Freebuff.".into();
+            }
+        }
+        if copy_cmd {
+            ctx.copy_text("npm install -g freebuff".to_string());
+            self.status = "Copied setup command.".into();
+        }
+        if open_node {
+            open_url("https://nodejs.org/en/download");
+        }
+        if open_diag {
+            self.diagnostics_open = true;
+        }
+        if install {
+            self.refresh_setup();
+            if self.setup.npm.is_none() {
+                self.status = "npm not found. Install Node.js first.".into();
+            } else {
+                self.start_session(ctx, Launch::InstallFreebuff);
+            }
+        }
+    }
+
+    fn diagnostics_window(&mut self, ctx: &Context) {
+        if !self.diagnostics_open {
+            return;
+        }
+        let mut open = self.diagnostics_open;
+        let status = self.setup.clone();
+        let report = self.setup_report();
+        let mut copy = false;
+        let mut recheck = false;
+        let mut open_setup = false;
+        egui::Window::new("Diagnostics")
+            .open(&mut open)
+            .default_width(700.0)
+            .show(ctx, |ui| {
+                ui.heading("Paths Rustbuff found");
+                for (name, path) in [
+                    ("freebuff", &status.freebuff),
+                    ("node", &status.node),
+                    ("npm", &status.npm),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.strong(format!("{name}:"));
+                        match path {
+                            Some(p) => ui.monospace(p.display().to_string()),
+                            None => ui.colored_label(Color32::from_rgb(240, 150, 90), "not found"),
+                        };
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Recheck paths").clicked() {
+                        recheck = true;
+                    }
+                    if ui.button("Copy report").clicked() {
+                        copy = true;
+                    }
+                    if ui.button("Open setup").clicked() {
+                        open_setup = true;
+                    }
+                });
+                ui.separator();
+                ui.weak("Report to copy into a bug report:");
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        ui.monospace(&report);
+                    });
+            });
+        self.diagnostics_open = open;
+        if recheck {
+            self.refresh_setup();
+            self.log_event("Diagnostics paths rechecked");
+        }
+        if open_setup {
+            self.refresh_setup();
+            self.setup_open = true;
+        }
+        if copy {
+            let text = self.setup_report();
+            ctx.copy_text(text);
+            self.status = "Copied diagnostics report.".into();
+        }
     }
 
     fn history_window(&mut self, ctx: &Context) {
@@ -1463,7 +1784,12 @@ impl eframe::App for BuffApp {
         let ctx = ui.ctx().clone();
         if !self.auto_started {
             self.auto_started = true;
-            if self.settings.auto_start {
+            self.refresh_setup();
+            if !self.setup.ready() {
+                self.setup_open = true;
+                self.log_event("Setup needed at startup");
+                self.status = "Setup needed. See the Setup helper window.".into();
+            } else if self.settings.auto_start {
                 self.start_session(&ctx, Launch::Tui);
             } else {
                 self.status = "Not running. Press Start Freebuff.".into();
@@ -1494,6 +1820,8 @@ impl eframe::App for BuffApp {
                 ViewMode::Terminal => self.terminal_ui(ui, &ctx),
             });
         self.history_window(&ctx);
+        self.setup_window(&ctx);
+        self.diagnostics_window(&ctx);
 
         if self.running {
             ctx.request_repaint_after(Duration::from_millis(120));

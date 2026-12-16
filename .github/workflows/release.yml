@@ -17,6 +17,9 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
     strategy:
       fail-fast: false
       matrix:
@@ -58,14 +61,13 @@ jobs:
       - name: Build CLI client
         run: cargo build --release
 
-      - name: Build desktop shell (Windows)
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Build desktop shell installer (Windows)
         if: runner.os == 'Windows'
         working-directory: rustbuff
-        run: cargo build --release
-
-      - name: Install Tauri CLI (macOS / Linux)
-        if: runner.os != 'Windows'
-        run: npm install -g @tauri-apps/cli@^2
+        run: tauri build --bundles nsis
 
       - name: Build desktop shell bundle (macOS)
         if: runner.os == 'macOS'
@@ -81,6 +83,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force staging | Out-Null
           Copy-Item target/release/rustbuff-cli.exe staging/
           Copy-Item rustbuff/target/release/rustbuff.exe staging/
@@ -88,6 +91,25 @@ jobs:
           Compress-Archive -Path staging/* -DestinationPath "upload/rustbuff-windows-${{ matrix.arch }}.zip"
           Copy-Item target/release/rustbuff-cli.exe "upload/rustbuff-cli-windows-${{ matrix.arch }}.exe"
           Copy-Item rustbuff/target/release/rustbuff.exe "upload/rustbuff-windows-${{ matrix.arch }}.exe"
+          $setup = Get-ChildItem rustbuff/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer not found" }
+          Copy-Item $setup.FullName "upload/rustbuff-windows-${{ matrix.arch }}-setup.exe"
+          $sig = "$($setup.FullName).sig"
+          if (-not (Test-Path $sig)) { throw "Installer signature not found: $sig" }
+          Copy-Item $sig "upload/rustbuff-windows-${{ matrix.arch }}-setup.exe.sig"
+          Expand-Archive -Path "upload/rustbuff-windows-${{ matrix.arch }}.zip" -DestinationPath staging/zip-check -Force
+          foreach ($f in @('rustbuff-cli.exe', 'rustbuff.exe')) {
+            if (-not (Test-Path (Join-Path 'staging/zip-check' $f))) { throw "Zip is missing $f" }
+          }
+          $setupPath = (Resolve-Path "upload/rustbuff-windows-${{ matrix.arch }}-setup.exe").Path
+          $bytes = [IO.File]::ReadAllBytes($setupPath)
+          if ($bytes.Length -lt 100000) { throw "Installer is too small" }
+          if ([Text.Encoding]::ASCII.GetString($bytes, 0, 2) -ne 'MZ') { throw "Installer is not a Windows executable" }
+          if ([string]::IsNullOrWhiteSpace((Get-Content "upload/rustbuff-windows-${{ matrix.arch }}-setup.exe.sig" -Raw))) { throw "Installer signature is empty" }
+          $versionOut = & target/release/rustbuff-cli.exe --version
+          if ($LASTEXITCODE -ne 0 -or -not ($versionOut -match 'rustbuff-cli')) { throw "CLI smoke test failed: $versionOut" }
+          $rawOut = & "upload/rustbuff-cli-windows-${{ matrix.arch }}.exe" --version
+          if ($LASTEXITCODE -ne 0 -or -not ($rawOut -match 'rustbuff-cli')) { throw "Raw CLI smoke test failed: $rawOut" }
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -118,8 +140,8 @@ jobs:
             <key>CFBundleName</key><string>Rustbuff CLI</string>
             <key>CFBundleDisplayName</key><string>Rustbuff CLI</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
-            <key>CFBundleVersion</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.2.0</string>
+            <key>CFBundleVersion</key><string>0.2.0</string>
             <key>LSMinimumSystemVersion</key><string>11.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
@@ -137,6 +159,19 @@ jobs:
           test -L "staging/mnt/Applications"
           hdiutil detach staging/mnt
 
+          updater_tar="$(find rustbuff/target/release/bundle/macos -maxdepth 1 -name '*.app.tar.gz' | head -n 1)"
+          test -n "$updater_tar"
+          test -s "${updater_tar}.sig"
+          cp "$updater_tar" "upload/rustbuff-macos-${ARCH}.app.tar.gz"
+          cp "${updater_tar}.sig" "upload/rustbuff-macos-${ARCH}.app.tar.gz.sig"
+          mkdir -p staging/updater-check
+          tar -xzf "$updater_tar" -C staging/updater-check
+          test -x "staging/updater-check/Rustbuff.app/Contents/MacOS/rustbuff"
+          file target/release/rustbuff-cli > staging/macos-cli-file.txt
+          file rustbuff/target/release/rustbuff > staging/macos-app-file.txt
+          grep -q 'Mach-O' staging/macos-cli-file.txt
+          grep -q 'Mach-O' staging/macos-app-file.txt
+
           mkdir -p staging/raw
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
@@ -144,6 +179,11 @@ jobs:
           cp target/release/rustbuff-cli "upload/rustbuff-cli-macos-${ARCH}"
           cp rustbuff/target/release/rustbuff "upload/rustbuff-macos-${ARCH}"
           chmod +x "upload/rustbuff-cli-macos-${ARCH}" "upload/rustbuff-macos-${ARCH}"
+          target/release/rustbuff-cli --version | grep -q 'rustbuff-cli'
+          "upload/rustbuff-cli-macos-${ARCH}" --version | grep -q 'rustbuff-cli'
+          tar -tzf "upload/rustbuff-macos-${ARCH}.tar.gz" > staging/tar-contents.txt
+          grep -qx './rustbuff' staging/tar-contents.txt
+          grep -qx './rustbuff-cli' staging/tar-contents.txt
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -160,18 +200,37 @@ jobs:
           cp "$rpm" upload/rustbuff-linux-x64.rpm
           cp "$appimage" upload/rustbuff-linux-x64.AppImage
           chmod +x upload/rustbuff-linux-x64.AppImage
+          test -s "${appimage}.sig"
+          cp "${appimage}.sig" upload/rustbuff-linux-x64.AppImage.sig
           dpkg-deb -c upload/rustbuff-linux-x64.deb > staging/deb-contents.txt
           grep -q -- '-rwxr-xr-x .*usr/bin/rustbuff-cli' staging/deb-contents.txt
           grep -q 'usr/share/applications/rustbuff-cli.desktop' staging/deb-contents.txt
           rpm -qpl upload/rustbuff-linux-x64.rpm > staging/rpm-contents.txt
           grep -Eq '(^|/)usr/bin/rustbuff-cli$' staging/rpm-contents.txt
           grep -Eq '(^|/)usr/share/applications/rustbuff-cli.desktop$' staging/rpm-contents.txt
+          mkdir -p staging/appimage-check
+          appimage_abs="$PWD/upload/rustbuff-linux-x64.AppImage"
+          (cd staging/appimage-check && "$appimage_abs" --appimage-extract >/dev/null)
+          test -f staging/appimage-check/squashfs-root/AppRun
+          find staging/appimage-check/squashfs-root -type f -name 'rustbuff' > staging/appimage-files.txt
+          grep -q 'rustbuff' staging/appimage-files.txt
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
+          tar -tzf upload/rustbuff-linux-x64.tar.gz > staging/tar-contents.txt
+          grep -qx './rustbuff' staging/tar-contents.txt
+          grep -qx './rustbuff-cli' staging/tar-contents.txt
+          file target/release/rustbuff-cli > staging/linux-cli-file.txt
+          file rustbuff/target/release/rustbuff > staging/linux-app-file.txt
+          grep -q 'ELF' staging/linux-cli-file.txt
+          grep -q 'ELF' staging/linux-app-file.txt
           cp target/release/rustbuff-cli upload/rustbuff-cli-linux-x64
           cp rustbuff/target/release/rustbuff upload/rustbuff-linux-x64
           chmod +x upload/rustbuff-cli-linux-x64 upload/rustbuff-linux-x64
+          target/release/rustbuff-cli --version > staging/linux-cli-version.txt
+          grep -q 'rustbuff-cli' staging/linux-cli-version.txt
+          upload/rustbuff-cli-linux-x64 --version > staging/linux-raw-cli-version.txt
+          grep -q 'rustbuff-cli' staging/linux-raw-cli-version.txt
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
@@ -185,10 +244,19 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+      - name: Build update manifest and checksums
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./rustbuff/tauri.conf.json').version")"
+          BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          node scripts/build-release-manifest.mjs release-assets "$VERSION" "$BASE"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}

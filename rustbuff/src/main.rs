@@ -14,6 +14,7 @@ use tauri::{
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
     Wry,
 };
+use tauri_plugin_updater::UpdaterExt;
 
 const APP_URL: &str = "https://freebuff.com/app";
 const WINDOW_LABEL: &str = "main";
@@ -30,6 +31,9 @@ const ZOOM_STEP: f64 = 0.1;
 /// sign-in inside an embedded WebView.
 const INIT_SCRIPT: &str = r#"
 (function () {
+  function openInBrowser(url) {
+    try { window.open("rustbuff://open?url=" + encodeURIComponent(url), "_blank"); } catch (e) {}
+  }
   // Track the tab's history stack in window.name (it survives cross-origin navigations)
   // so the Back/Forward menu items can be enabled only when history exists.
   try {
@@ -122,6 +126,29 @@ const INIT_SCRIPT: &str = r#"
     if (!navigator.onLine) showOffline();
     window.addEventListener("offline", showOffline);
     window.addEventListener("online", function () { location.reload(); });
+    function addLoginHint() {
+      var path = location.pathname || "";
+      if (!/^\/(login|sign-?in|sign-?up)/i.test(path)) return;
+      if (document.getElementById("__fb_login_hint")) return;
+      var bar = document.createElement("div");
+      bar.id = "__fb_login_hint";
+      bar.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:2147483646;background:#1e3a5f;color:#fff;font:13px system-ui,sans-serif;padding:10px 14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;text-align:center";
+      var span = document.createElement("span");
+      span.textContent = "Tip: GitHub and email sign-in work inside this app. Google may block embedded windows.";
+      var browser = document.createElement("button");
+      browser.textContent = "Open in browser";
+      browser.style.cssText = "padding:4px 10px;border-radius:6px;border:0;background:#fff;color:#111;font:inherit;cursor:pointer";
+      browser.onclick = function () { openInBrowser("https://freebuff.com/login"); };
+      var close = document.createElement("button");
+      close.textContent = "Dismiss";
+      close.style.cssText = "padding:4px 10px;border-radius:6px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;text-decoration:underline";
+      close.onclick = function () { bar.remove(); };
+      bar.appendChild(span); bar.appendChild(browser); bar.appendChild(close);
+      (document.body || document.documentElement).appendChild(bar);
+    }
+    addLoginHint();
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", addLoginHint);
+    setInterval(addLoginHint, 1500);
   }
   if (host === "accounts.google.com") {
     var shown = false;
@@ -131,13 +158,18 @@ const INIT_SCRIPT: &str = r#"
       if (/This browser or app may not be secure|Couldn.t sign you in|disallowed_useragent|Error 400|That.s an error|invalid_request/i.test(text)) {
         shown = true;
         var el = document.createElement("div");
-        el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#7c2d12;color:#fff;font:14px system-ui,sans-serif;padding:12px 16px;text-align:center";
-        el.textContent = "Google blocks sign-in inside app windows. Use GitHub or email sign-in instead.";
+        el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#7c2d12;color:#fff;font:14px system-ui,sans-serif;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;text-align:center";
+        var msg = document.createElement("span");
+        msg.textContent = "Google blocks sign-in inside app windows. Use GitHub or email sign-in in this app, or open Freebuff in your browser.";
         var back = document.createElement("button");
-        back.textContent = "Back to sign in";
-        back.style.cssText = "margin-left:12px;padding:4px 12px;border-radius:6px;border:0;background:#fff;color:#111;font:inherit;cursor:pointer";
+        back.textContent = "Use GitHub or email";
+        back.style.cssText = "padding:4px 12px;border-radius:6px;border:0;background:#fff;color:#111;font:inherit;cursor:pointer";
         back.onclick = function () { location.href = "https://freebuff.com/login"; };
-        el.appendChild(back);
+        var browser = document.createElement("button");
+        browser.textContent = "Open in browser";
+        browser.style.cssText = "padding:4px 12px;border-radius:6px;border:0;background:#fde68a;color:#111;font:inherit;cursor:pointer";
+        browser.onclick = function () { openInBrowser("https://freebuff.com/login"); };
+        el.appendChild(msg); el.appendChild(back); el.appendChild(browser);
         (document.body || document.documentElement).appendChild(el);
       }
     }
@@ -317,8 +349,136 @@ fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuItem<Wry>, MenuI
         &[&zoom_in, &zoom_out, &zoom_reset, &fullscreen],
     )?;
 
-    let menu = Menu::with_items(app, &[&navigate, &view])?;
+    let updates = MenuItem::with_id(
+        app,
+        "help-updates",
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
+    let help = Submenu::with_items(app, "Help", true, &[&updates])?;
+
+    let menu = Menu::with_items(app, &[&navigate, &view, &help])?;
     Ok((menu, back, forward))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RustbuffAction {
+    OpenBrowser(Url),
+    InstallUpdate,
+}
+
+/// Action URLs let the remote page ask Rustbuff to open a link or install an update.
+fn parse_rustbuff_url(url: &Url) -> Option<RustbuffAction> {
+    if url.scheme() != "rustbuff" {
+        return None;
+    }
+    match url.host_str()? {
+        "open" => {
+            let target = url
+                .query_pairs()
+                .find(|(key, _)| key == "url")
+                .map(|(_, value)| value.into_owned())?;
+            let parsed = Url::parse(&target).ok()?;
+            matches!(parsed.scheme(), "http" | "https").then_some(RustbuffAction::OpenBrowser(parsed))
+        }
+        "install-update" => Some(RustbuffAction::InstallUpdate),
+        _ => None,
+    }
+}
+
+fn handle_rustbuff_url(app: &AppHandle, url: &Url) -> bool {
+    let Some(action) = parse_rustbuff_url(url) else {
+        return url.scheme() == "rustbuff";
+    };
+    match action {
+        RustbuffAction::OpenBrowser(target) => open_external(&target),
+        RustbuffAction::InstallUpdate => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = install_update(app).await;
+            });
+        }
+    }
+    true
+}
+
+fn show_update_prompt(window: &WebviewWindow, version: &str) {
+    let version_json = serde_json::to_string(version).unwrap_or_else(|_| "\"\"".into());
+    let js = r#"(function(){var id="__rb_update";var old=document.getElementById(id);if(old)old.remove();var el=document.createElement("div");el.id=id;el.style.cssText="position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#1e3a5f;color:#fff;font:13px system-ui,sans-serif;padding:12px 14px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.4);display:flex;gap:10px;align-items:center;max-width:420px";var msg=document.createElement("span");msg.textContent="Rustbuff "+__VERSION__+" is available.";var btn=document.createElement("button");btn.textContent="Install update";btn.style.cssText="padding:4px 10px;border-radius:6px;border:0;background:#fff;color:#111;font:inherit;cursor:pointer";btn.onclick=function(){btn.disabled=true;btn.textContent="Installing…";try{window.open("rustbuff://install-update","_blank");}catch(e){btn.disabled=false;btn.textContent="Install update";msg.textContent="Update failed: "+e;}};var later=document.createElement("button");later.textContent="Later";later.style.cssText="padding:4px 10px;border-radius:6px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;text-decoration:underline";later.onclick=function(){el.remove();};el.appendChild(msg);el.appendChild(btn);el.appendChild(later);(document.body||document.documentElement).appendChild(el);})()"#.replace("__VERSION__", &version_json);
+    let _ = window.eval(js);
+}
+
+fn check_for_updates(app: &AppHandle, manual: bool) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = match app.updater() {
+            Ok(updater) => updater.check().await.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+            return;
+        };
+        match result {
+            Ok(Some(update)) => show_update_prompt(&window, &update.version),
+            Ok(None) => {
+                if manual {
+                    show_toast(&window, "Rustbuff is up to date.");
+                }
+            }
+            Err(e) => {
+                if manual {
+                    show_toast(&window, &format!("Update check failed: {e}"));
+                }
+            }
+        }
+    });
+}
+
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
+/// Copy the old Freebuff desktop WebView profile once so an existing login carries over.
+#[cfg(windows)]
+fn migrate_legacy_profile() {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let base = PathBuf::from(local);
+    let old = base.join("com.freebuff.rust").join("EBWebView");
+    let new = base.join("com.rustbuff.app").join("EBWebView");
+    if !old.is_dir() || new.exists() {
+        return;
+    }
+    if let Some(parent) = new.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = copy_dir_all(&old, &new);
+}
+
+#[cfg(any(windows, test))]
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_all(&entry.path(), &to)?;
+        } else {
+            fs::copy(entry.path(), &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Ask the page whether history has entries to go back/forward to, and update the menu.
@@ -434,6 +594,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
             let fullscreen = window.is_fullscreen().unwrap_or(false);
             let _ = window.set_fullscreen(!fullscreen);
         }
+        "help-updates" => check_for_updates(app, true),
         _ => {}
     }
 }
@@ -494,6 +655,8 @@ fn allow_navigation(url: &Url) -> bool {
 }
 
 fn main() {
+    #[cfg(windows)]
+    migrate_legacy_profile();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
@@ -502,6 +665,8 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
             if window.label() != WINDOW_LABEL {
@@ -543,6 +708,7 @@ fn main() {
 
             let url: Url = APP_URL.parse()?;
             let handle_new_window = handle.clone();
+            let handle_navigation = handle.clone();
             let handle_download = handle.clone();
             let mut builder =
                 WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::External(url))
@@ -550,9 +716,16 @@ fn main() {
                     .inner_size(width, height)
                     .min_inner_size(MIN_WINDOW_W, MIN_WINDOW_H)
                     .initialization_script(INIT_SCRIPT)
-                    .on_navigation(allow_navigation)
+                    .on_navigation(move |url| {
+                        if handle_rustbuff_url(&handle_navigation, url) {
+                            return false;
+                        }
+                        allow_navigation(url)
+                    })
                     .on_new_window(move |url, _features| -> NewWindowResponse<Wry> {
-                        if matches!(url.scheme(), "http" | "https") && is_internal_url(&url) {
+                        if url.scheme() == "rustbuff" {
+                            handle_rustbuff_url(&handle_new_window, &url);
+                        } else if matches!(url.scheme(), "http" | "https") && is_internal_url(&url) {
                             if let Some(window) =
                                 handle_new_window.get_webview_window(WINDOW_LABEL)
                             {
@@ -618,6 +791,11 @@ fn main() {
                 let _ = window.maximize();
             }
             start_watchdog(handle.clone());
+            let update_handle = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(4));
+                check_for_updates(&update_handle, false);
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -644,6 +822,53 @@ mod tests {
         assert!(!internal("https://github.com/CodebuffAI/freebuff"));
         assert!(!internal("https://example.org/"));
         assert!(!internal("https://freebuff.com.evil.example/"));
+    }
+
+    #[test]
+    fn parses_action_urls_and_rejects_other_links() {
+        let parsed = parse_rustbuff_url(
+            &"rustbuff://open?url=https%3A%2F%2Ffreebuff.com%2Flogin"
+                .parse::<Url>()
+                .unwrap(),
+        );
+        assert_eq!(
+            parsed,
+            Some(RustbuffAction::OpenBrowser(
+                "https://freebuff.com/login".parse::<Url>().unwrap()
+            ))
+        );
+        assert_eq!(
+            parse_rustbuff_url(&"rustbuff://install-update".parse::<Url>().unwrap()),
+            Some(RustbuffAction::InstallUpdate)
+        );
+        assert_eq!(
+            parse_rustbuff_url(
+                &"rustbuff://open?url=file%3A%2F%2F%2Fetc%2Fpasswd"
+                    .parse::<Url>()
+                    .unwrap()
+            ),
+            None
+        );
+        assert_eq!(
+            parse_rustbuff_url(&"https://freebuff.com/app".parse::<Url>().unwrap()),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn migrates_nested_profile_files() {
+        let dir = std::env::temp_dir().join(format!("fb-rs-profile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let src = dir.join("old");
+        let dst = dir.join("new");
+        fs::create_dir_all(src.join("nested")).unwrap();
+        fs::write(src.join("Cookies"), b"cookie").unwrap();
+        fs::write(src.join("nested").join("leveldb"), b"data").unwrap();
+        copy_dir_all(&src, &dst).unwrap();
+        assert_eq!(fs::read(dst.join("Cookies")).unwrap(), b"cookie");
+        assert_eq!(fs::read(dst.join("nested").join("leveldb")).unwrap(), b"data");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -24,11 +24,14 @@ Rustbuff is not affiliated with Freebuff or Codebuff. It uses the official Freeb
 
   When Rustbuff CLI is opened from the macOS or Linux app icon, it also looks for `freebuff` and `node` in common npm, Homebrew, Volta, nvm, and `/usr/local/bin` folders. It passes those folders to the child process in `PATH`.
 
+Rustbuff CLI opens a **Setup helper** on first run when Node.js, npm, or `freebuff` is missing. The helper shows what it found, can open the Node.js download page, and can run `npm install -g freebuff` in the Terminal view. Use **Setup** and **Diagnostics** in the toolbar to open these windows later. The Diagnostics window shows the paths Rustbuff found and can copy a report for a bug report.
+
 ### Windows 10 / 11
 
 - **WebView2 Runtime** for the desktop shell. It is included in Windows 11 and most Windows 10 systems. If it is missing, install it from Microsoft.
-- For the release zip: no Rust toolchain is needed.
-- Release zips are available for **x64** and **ARM64** PCs.
+- The `-setup.exe` installer installs both Rustbuff and Rustbuff CLI with Start Menu shortcuts and an uninstall option. The zip is a portable package with no installer.
+- For the release packages: no Rust toolchain is needed.
+- Release packages are available for **x64** and **ARM64** PCs.
 - For building from source:
   - Rust stable **1.85 or newer** (the project uses Rust edition 2024). Install it from <https://rustup.rs>.
   - Visual Studio Build Tools with the **Desktop development with C++** workload (the MSVC linker).
@@ -121,6 +124,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1 -Remove
 
 The latest release page has prebuilt packages for Windows, macOS, and Linux:
 
+- `rustbuff-windows-x64-setup.exe` / `rustbuff-windows-arm64-setup.exe` — Windows installer for both apps with Start Menu shortcuts and uninstall
 - `rustbuff-windows-x64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for x64 Windows
 - `rustbuff-windows-arm64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for ARM64 Windows
 - `rustbuff-macos-arm64.dmg` — `Rustbuff.app` and `Rustbuff CLI.app` for Apple Silicon
@@ -133,6 +137,18 @@ The latest release page has prebuilt packages for Windows, macOS, and Linux:
 
 Each release also has the raw executables as separate files: `rustbuff-<os>-<chip>` and `rustbuff-cli-<os>-<chip>`, such as `rustbuff-windows-x64.exe`, `rustbuff-windows-arm64.exe`, `rustbuff-cli-macos-arm64`, and `rustbuff-linux-x64`.
 
+Each release includes `SHA256SUMS.txt` for checking downloads, plus `.sig` files and `latest.json` for automatic updates.
+
+```sh
+sha256sum -c SHA256SUMS.txt
+```
+
+### Automatic updates
+
+The desktop shell checks for updates a few seconds after it starts. Use **Help → Check for Updates…** to check by hand. If a newer version is available, it shows a prompt to install it. Updates are verified with a signing key and then the app restarts.
+
+The CLI client does not update itself. Download a new release to update it.
+
 On macOS, the apps are not notarized. If Gatekeeper blocks one after you copy it to Applications, right-click the app and choose **Open**.
 
 On Linux, the `.AppImage` may need execute permission before it opens:
@@ -143,9 +159,11 @@ chmod +x rustbuff-linux-x64.AppImage
 
 ## Sign-in notes
 
-Google blocks its sign-in page inside embedded app windows. In the desktop shell, this can show as **Error 400** or "This browser or app may not be secure". Use **GitHub** or **email** sign-in on the Freebuff login page instead.
+Google blocks its sign-in page inside embedded app windows. In the desktop shell, this can show as **Error 400** or "This browser or app may not be secure". The desktop shell shows a hint on the login page and on the blocked Google page. Use **GitHub** or **email** sign-in in the app, or choose **Open in browser** to use Freebuff in your normal browser.
 
 The Rustbuff CLI uses the official `freebuff login` flow, which opens your normal browser. Google sign-in works there.
+
+On Windows, if the old Freebuff desktop login profile exists and the Rustbuff profile does not, the desktop shell copies it once from `%LOCALAPPDATA%\com.freebuff.rust\EBWebView` to `%LOCALAPPDATA%\com.rustbuff.app\EBWebView`. App updates keep this profile, so you stay signed in.
 
 ## Settings and data
 

@@ -32,6 +32,13 @@ fn window_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("rustbuff-cli {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let saved = settings::load();
     let size = saved.window.unwrap_or([1220.0, 840.0]);
     let size = [size[0].clamp(860.0, 4000.0), size[1].clamp(560.0, 3000.0)];
