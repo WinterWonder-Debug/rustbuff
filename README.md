@@ -124,6 +124,12 @@ xattr -dr com.apple.quarantine rustbuff
 xattr -dr com.apple.quarantine rustbuff-cli
 ```
 
+## Sign-in notes
+
+Google blocks its sign-in page inside embedded app windows. In the desktop shell, this can show as **Error 400** or "This browser or app may not be secure". Use **GitHub** or **email** sign-in on the Freebuff login page instead.
+
+The Rustbuff CLI uses the official `freebuff login` flow, which opens your normal browser. Google sign-in works there.
+
 ## Settings and data
 
 - **CLI client settings** (folder, font size, prompt history, recent files, window size):

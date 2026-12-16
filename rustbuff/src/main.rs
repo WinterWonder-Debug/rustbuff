@@ -128,11 +128,16 @@ const INIT_SCRIPT: &str = r#"
     function checkBlocked() {
       if (shown) return;
       var text = document.body ? document.body.innerText : "";
-      if (/This browser or app may not be secure|Couldn't sign you in|disallowed_useragent/i.test(text)) {
+      if (/This browser or app may not be secure|Couldn.t sign you in|disallowed_useragent|Error 400|That.s an error|invalid_request/i.test(text)) {
         shown = true;
         var el = document.createElement("div");
         el.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#7c2d12;color:#fff;font:14px system-ui,sans-serif;padding:12px 16px;text-align:center";
-        el.textContent = "Google blocks sign-in in this window. Use GitHub or email sign-in instead, or open this page in your browser (Navigate > Open in Browser).";
+        el.textContent = "Google blocks sign-in inside app windows. Use GitHub or email sign-in instead.";
+        var back = document.createElement("button");
+        back.textContent = "Back to sign in";
+        back.style.cssText = "margin-left:12px;padding:4px 12px;border-radius:6px;border:0;background:#fff;color:#111;font:inherit;cursor:pointer";
+        back.onclick = function () { location.href = "https://freebuff.com/login"; };
+        el.appendChild(back);
         (document.body || document.documentElement).appendChild(el);
       }
     }
