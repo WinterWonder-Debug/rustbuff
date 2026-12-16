@@ -1,4 +1,5 @@
 /target/
 /rustbuff/target/
+/rustbuff/gen/
 .freebuff/
 .cloud-attachments/
