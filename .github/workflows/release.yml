@@ -27,7 +27,7 @@ jobs:
             arch: arm64
           - os: macos-15-intel
             name: macos-intel
-            arch: x64
+            arch: intel
           - os: ubuntu-22.04
             name: linux-x64
             arch: x64
@@ -123,6 +123,13 @@ jobs:
           ln -sf /Applications staging/dmg-root/Applications
           hdiutil create -volname "Rustbuff" -srcfolder staging/dmg-root -ov -format UDZO "upload/rustbuff-macos-${ARCH}.dmg"
 
+          mkdir -p staging/mnt
+          hdiutil attach "upload/rustbuff-macos-${ARCH}.dmg" -nobrowse -readonly -mountpoint staging/mnt
+          test -d "staging/mnt/Rustbuff.app"
+          test -d "staging/mnt/Rustbuff CLI.app"
+          test -L "staging/mnt/Applications"
+          hdiutil detach staging/mnt
+
           mkdir -p staging/raw
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
@@ -143,6 +150,8 @@ jobs:
           cp "$rpm" upload/rustbuff-linux-x64.rpm
           cp "$appimage" upload/rustbuff-linux-x64.AppImage
           chmod +x upload/rustbuff-linux-x64.AppImage
+          dpkg-deb -c upload/rustbuff-linux-x64.deb | grep -q -- '-rwxr-xr-x .*usr/bin/rustbuff-cli'
+          dpkg-deb -c upload/rustbuff-linux-x64.deb | grep -q 'usr/share/applications/rustbuff-cli.desktop'
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
