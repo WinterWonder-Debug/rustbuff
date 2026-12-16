@@ -86,6 +86,8 @@ jobs:
           Copy-Item rustbuff/target/release/rustbuff.exe staging/
           New-Item -ItemType Directory -Force upload | Out-Null
           Compress-Archive -Path staging/* -DestinationPath "upload/rustbuff-windows-${{ matrix.arch }}.zip"
+          Copy-Item target/release/rustbuff-cli.exe "upload/rustbuff-cli-windows-${{ matrix.arch }}.exe"
+          Copy-Item rustbuff/target/release/rustbuff.exe "upload/rustbuff-windows-${{ matrix.arch }}.exe"
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -139,6 +141,9 @@ jobs:
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf "upload/rustbuff-macos-${ARCH}.tar.gz" -C staging/raw .
+          cp target/release/rustbuff-cli "upload/rustbuff-cli-macos-${ARCH}"
+          cp rustbuff/target/release/rustbuff "upload/rustbuff-macos-${ARCH}"
+          chmod +x "upload/rustbuff-cli-macos-${ARCH}" "upload/rustbuff-macos-${ARCH}"
 
       - name: Package (Linux)
         if: runner.os == 'Linux'
@@ -161,6 +166,9 @@ jobs:
           cp target/release/rustbuff-cli rustbuff/target/release/rustbuff staging/raw/
           chmod +x staging/raw/*
           tar -czf upload/rustbuff-linux-x64.tar.gz -C staging/raw .
+          cp target/release/rustbuff-cli upload/rustbuff-cli-linux-x64
+          cp rustbuff/target/release/rustbuff upload/rustbuff-linux-x64
+          chmod +x upload/rustbuff-cli-linux-x64 upload/rustbuff-linux-x64
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4

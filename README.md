@@ -129,6 +129,8 @@ The latest release page has prebuilt packages for Windows, macOS, and Linux:
 - `rustbuff-linux-x64.AppImage` — portable desktop shell
 - `rustbuff-linux-x64.tar.gz` — raw binaries for Linux
 
+Each release also has the raw executables as separate files: `rustbuff-<os>-<chip>` and `rustbuff-cli-<os>-<chip>`, such as `rustbuff-windows-x64.exe`, `rustbuff-windows-arm64.exe`, `rustbuff-cli-macos-arm64`, and `rustbuff-linux-x64`.
+
 On macOS, the apps are not notarized. If Gatekeeper blocks one after you copy it to Applications, right-click the app and choose **Open**.
 
 On Linux, the `.AppImage` may need execute permission before it opens:
