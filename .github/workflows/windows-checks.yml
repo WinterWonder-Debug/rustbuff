@@ -1,0 +1,41 @@
+name: Windows checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            arch: x64
+          - os: windows-11-arm
+            name: windows-arm64
+            arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build CLI client
+        run: cargo build --release
+
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Build desktop shell installer (Windows)
+        working-directory: rustbuff
+        run: tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Package and check Windows files
+        shell: pwsh
+        run: ./scripts/check-windows-package.ps1 -Arch ${{ matrix.arch }}

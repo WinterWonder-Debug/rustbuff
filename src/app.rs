@@ -276,6 +276,10 @@ pub struct BuffApp {
     // First-run setup + diagnostics
     setup_open: bool,
     setup: pty_session::SetupStatus,
+    setup_verify: pty_session::SetupVerification,
+    setup_checking: bool,
+    setup_checked: bool,
+    setup_check_rx: Option<Receiver<(pty_session::SetupStatus, pty_session::SetupVerification)>>,
     diagnostics_open: bool,
     event_log: Vec<String>,
     started_at: Instant,
@@ -347,6 +351,10 @@ impl BuffApp {
             selection: None,
             setup_open: false,
             setup,
+            setup_verify: Default::default(),
+            setup_checking: false,
+            setup_checked: false,
+            setup_check_rx: None,
             diagnostics_open: false,
             event_log: Vec::new(),
             started_at: Instant::now(),
@@ -374,6 +382,65 @@ impl BuffApp {
 
     fn refresh_setup(&mut self) {
         self.setup = pty_session::setup_status();
+    }
+
+    fn start_setup_check(&mut self, ctx: &Context) {
+        let (tx, rx) = unbounded();
+        self.setup_check_rx = Some(rx);
+        self.setup_checking = true;
+        self.setup_checked = false;
+        self.setup_verify = Default::default();
+        let repaint_ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let status = pty_session::setup_status();
+            let verify = pty_session::verify_setup(&status);
+            let _ = tx.send((status, verify));
+            repaint_ctx.request_repaint();
+        });
+    }
+
+    fn poll_setup_check(&mut self) {
+        let result = self.setup_check_rx.as_ref().map(|rx| rx.try_recv());
+        let Some(result) = result else {
+            return;
+        };
+        match result {
+            Ok((status, verify)) => {
+                let ready = verify.ready();
+                self.setup = status;
+                self.setup_verify = verify;
+                self.setup_check_rx = None;
+                self.setup_checking = false;
+                self.setup_checked = true;
+                self.log_event(format!(
+                    "Setup checked: ready={ready} node={:?} npm={:?} freebuff={:?}",
+                    self.setup_verify.node, self.setup_verify.npm, self.setup_verify.freebuff
+                ));
+                if !self.running {
+                    self.status = if ready {
+                        "Setup ready. Press Start Freebuff.".into()
+                    } else {
+                        "Setup needs attention. See the Setup helper window.".into()
+                    };
+                }
+            }
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                self.setup_check_rx = None;
+                self.setup_checking = false;
+                self.setup_checked = true;
+                self.log_event("Setup check stopped without a result");
+                if !self.running {
+                    self.status = "Setup check failed. Press Retry in the Setup helper.".into();
+                }
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn open_setup(&mut self, ctx: &Context) {
+        self.refresh_setup();
+        self.setup_open = true;
+        self.start_setup_check(ctx);
     }
 
     fn setup_report(&self) -> String {
@@ -453,6 +520,7 @@ impl BuffApp {
                 self.refresh_setup();
                 if !self.setup.ready() {
                     self.setup_open = true;
+                    self.start_setup_check(ctx);
                 }
                 self.status = e;
                 return;
@@ -524,6 +592,7 @@ impl BuffApp {
                 self.refresh_setup();
                 if !self.setup.ready() {
                     self.setup_open = true;
+                    self.start_setup_check(ctx);
                 }
                 self.status = e;
             }
@@ -563,14 +632,10 @@ impl BuffApp {
                         self.installing_freebuff = false;
                         self.running = false;
                         self.refresh_setup();
-                        if self.setup.freebuff.is_some() {
-                            self.status = "freebuff installed. Press Start Freebuff.".into();
-                            self.setup_open = false;
-                        } else {
-                            self.status =
-                                "freebuff install did not finish. Check the Terminal view.".into();
-                            self.setup_open = true;
-                        }
+                        self.setup_open = true;
+                        self.log_event("freebuff install finished; verifying setup");
+                        self.start_setup_check(ctx);
+                        self.status = "Checking installed tools…".into();
                         return;
                     }
                     if self.logging_in {
@@ -1122,8 +1187,7 @@ impl BuffApp {
                 self.open_palette(ctx);
             }
             if ui.button("Setup").clicked() {
-                self.refresh_setup();
-                self.setup_open = true;
+                self.open_setup(ctx);
             }
             if ui.button("Diagnostics").clicked() {
                 self.diagnostics_open = true;
@@ -1160,7 +1224,10 @@ impl BuffApp {
         }
         let mut open = self.setup_open;
         let status = self.setup.clone();
+        let verify = self.setup_verify.clone();
         let installing = self.installing_freebuff;
+        let checking = self.setup_checking;
+        let checked = self.setup_checked;
         let mut recheck = false;
         let mut install = false;
         let mut copy_cmd = false;
@@ -1173,7 +1240,10 @@ impl BuffApp {
                 ui.heading("First-run setup");
                 ui.label("Rustbuff CLI needs Node.js 18 or newer and the official freebuff CLI.");
                 ui.add_space(6.0);
-                let path_line = |ui: &mut Ui, name: &str, found: &Option<PathBuf>| {
+                let path_line = |ui: &mut Ui,
+                                 name: &str,
+                                 found: &Option<PathBuf>,
+                                 check: Option<&pty_session::ToolCheck>| {
                     ui.horizontal(|ui| {
                         ui.strong(format!("{name}:"));
                         match found {
@@ -1184,69 +1254,116 @@ impl BuffApp {
                             None => ui.colored_label(Color32::from_rgb(240, 150, 90), "not found"),
                         };
                     });
+                    if let Some(check) = check {
+                        if let Some(err) = &check.error {
+                            ui.horizontal(|ui| {
+                                ui.add_space(14.0);
+                                ui.colored_label(Color32::from_rgb(230, 120, 120), err.as_str());
+                            });
+                        } else if let Some(version) = &check.version {
+                            if !version.is_empty() {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    ui.colored_label(
+                                        Color32::from_rgb(120, 220, 160),
+                                        format!("version {version}"),
+                                    );
+                                });
+                            }
+                        }
+                    }
                 };
-                path_line(ui, "Node.js", &status.node);
-                path_line(ui, "npm", &status.npm);
-                path_line(ui, "freebuff", &status.freebuff);
+                path_line(ui, "Node.js", &status.node, verify.node.as_ref());
+                path_line(ui, "npm", &status.npm, verify.npm.as_ref());
+                path_line(ui, "freebuff", &status.freebuff, verify.freebuff.as_ref());
                 ui.add_space(6.0);
-                if status.node.is_none() {
-                    ui.label("Install Node.js 18 or newer. It includes npm. Then press Check again.");
-                    if ui.button("Open nodejs.org").clicked() {
-                        open_node = true;
-                    }
-                } else if !status.ready() {
-                    ui.label("Install the official freebuff CLI:");
-                    ui.add(egui::Label::new(
-                        RichText::new("npm install -g freebuff").monospace(),
-                    ));
-                } else {
-                    ui.colored_label(
-                        Color32::from_rgb(120, 220, 160),
-                        "Everything is ready. Close this window and press Start Freebuff.",
-                    );
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Copy command").clicked() {
-                        copy_cmd = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            status.npm.is_some() && !installing,
-                            egui::Button::new("Install freebuff"),
-                        )
-                        .clicked()
-                    {
-                        install = true;
-                    }
-                    if ui
-                        .add_enabled(!installing, egui::Button::new("Check again"))
-                        .clicked()
-                    {
-                        recheck = true;
-                    }
-                    if ui.button("Diagnostics").clicked() {
-                        open_diag = true;
-                    }
-                });
+
+                let all_ready = verify.ready();
+                let node_ok = verify.node.as_ref().is_some_and(pty_session::ToolCheck::ok);
+                let npm_ok = verify.npm.as_ref().is_some_and(pty_session::ToolCheck::ok);
+                let freebuff_ok = verify.freebuff.as_ref().is_some_and(pty_session::ToolCheck::ok);
+
                 if installing {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label("Installing freebuff in the Terminal view…");
                     });
+                } else if checking || !checked {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Checking installed tools and versions…");
+                    });
+                } else if all_ready {
+                    ui.colored_label(
+                        Color32::from_rgb(120, 220, 160),
+                        "Everything is verified. Close this window and press Start Freebuff.",
+                    );
+                } else if !node_ok || !npm_ok {
+                    if status.node.is_none() {
+                        ui.label("Step 1: Install Node.js 18 or newer. It includes npm.");
+                    } else {
+                        ui.label("Step 1: Update or reinstall Node.js 18 or newer. It includes npm.");
+                    }
+                    if ui.button("Open Node.js download page").clicked() {
+                        open_node = true;
+                    }
+                    ui.weak("After the installer finishes, press Retry to check again.");
+                } else {
+                    ui.label("Step 2: Install the official freebuff CLI:");
+                    ui.add(egui::Label::new(
+                        RichText::new("npm install -g freebuff").monospace(),
+                    ));
+                    if status.freebuff.is_some() && !freebuff_ok {
+                        ui.weak("freebuff was found but its version check failed. Try reinstalling it.");
+                    }
                 }
-                if !status.ready() && !installing {
+
+                ui.horizontal(|ui| {
+                    let can_verify = !installing && !checking;
+                    let verify_label = if checked && !all_ready {
+                        "Retry"
+                    } else {
+                        "Verify tools"
+                    };
+                    if ui
+                        .add_enabled(can_verify, egui::Button::new(verify_label))
+                        .clicked()
+                    {
+                        recheck = true;
+                    }
+                    if node_ok && npm_ok && !all_ready && !installing && !checking {
+                        if ui.button("Copy command").clicked() {
+                            copy_cmd = true;
+                        }
+                        let install_label = if status.freebuff.is_some() {
+                            "Reinstall freebuff"
+                        } else {
+                            "Install freebuff"
+                        };
+                        if ui.button(install_label).clicked() {
+                            install = true;
+                        }
+                    }
+                    if ui.button("Diagnostics").clicked() {
+                        open_diag = true;
+                    }
+                });
+                if !all_ready && checked && !checking && !installing {
                     ui.separator();
                     ui.weak(
-                        "If automatic install does not work, run the command in a terminal. On macOS and Linux, Rustbuff also searches npm, Homebrew, Volta, nvm, and /usr/local/bin folders.",
+                        "If a tool is still missing after installing it, check that the installer finished, then press Retry. If Retry still cannot find a new install, restart Rustbuff.",
+                    );
+                    ui.weak(
+                        "If automatic freebuff install does not work, run npm install -g freebuff in a terminal. On macOS and Linux, Rustbuff also searches npm, Homebrew, Volta, nvm, and /usr/local/bin folders.",
                     );
                 }
             });
         self.setup_open = open;
         if recheck {
-            self.refresh_setup();
-            self.log_event("Setup paths rechecked");
-            if self.setup.ready() {
-                self.status = "Setup ready. Press Start Freebuff.".into();
+            self.log_event("Setup verification requested");
+            self.start_setup_check(ctx);
+            if !self.running {
+                self.status = "Checking installed tools…".into();
             }
         }
         if copy_cmd {
@@ -1322,8 +1439,7 @@ impl BuffApp {
             self.log_event("Diagnostics paths rechecked");
         }
         if open_setup {
-            self.refresh_setup();
-            self.setup_open = true;
+            self.open_setup(ctx);
         }
         if copy {
             let text = self.setup_report();
@@ -1793,6 +1909,7 @@ impl eframe::App for BuffApp {
             self.refresh_setup();
             if !self.setup.ready() {
                 self.setup_open = true;
+                self.start_setup_check(&ctx);
                 self.log_event("Setup needed at startup");
                 self.status = "Setup needed. See the Setup helper window.".into();
             } else if self.settings.auto_start {
@@ -1801,6 +1918,7 @@ impl eframe::App for BuffApp {
                 self.status = "Not running. Press Start Freebuff.".into();
             }
         }
+        self.poll_setup_check();
         self.drain_events(&ctx);
         self.poll_transcript();
         self.tick_pending_enter();
@@ -1832,6 +1950,7 @@ impl eframe::App for BuffApp {
         if self.running {
             ctx.request_repaint_after(Duration::from_millis(120));
         } else if self.palette_open
+            || self.setup_checking
             || self.files.as_ref().map(|f| !f.is_ready()).unwrap_or(false)
         {
             ctx.request_repaint_after(Duration::from_millis(250));

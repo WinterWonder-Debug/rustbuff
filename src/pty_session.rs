@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -30,22 +32,20 @@ impl CommandSpec {
         cb.env("TERM", "xterm-256color");
         cb.env("COLORTERM", "truecolor");
         cb.env("TERM_PROGRAM", "rustbuff");
-        #[cfg(unix)]
+        let mut preferred: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = Path::new(&self.program).parent() {
+            push_unique_path(&mut preferred, dir.to_path_buf());
+        }
+        for path in [find_node(), find_npm(), find_freebuff_shim()]
+            .into_iter()
+            .flatten()
         {
-            let mut preferred: Vec<PathBuf> = Vec::new();
-            if let Some(dir) = Path::new(&self.program).parent() {
-                if !dir.as_os_str().is_empty() {
-                    preferred.push(dir.to_path_buf());
-                }
+            if let Some(dir) = path.parent() {
+                push_unique_path(&mut preferred, dir.to_path_buf());
             }
-            if let Some(dir) = find_node().and_then(|p| p.parent().map(Path::to_path_buf)) {
-                if !preferred.contains(&dir) {
-                    preferred.push(dir);
-                }
-            }
-            if let Some(path) = effective_path_env(&preferred) {
-                cb.env("PATH", path);
-            }
+        }
+        if let Some(path) = effective_path_env(&preferred) {
+            cb.env("PATH", path);
         }
         cb
     }
@@ -214,16 +214,7 @@ fn find_in_dirs(names: &[&str], dirs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 fn find_on_path(names: &[&str]) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        find_in_dirs(names, &effective_path_dirs())
-    }
-    #[cfg(windows)]
-    {
-        let path = std::env::var_os("PATH")?;
-        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        find_in_dirs(names, &dirs)
-    }
+    find_in_dirs(names, &effective_path_dirs())
 }
 
 /// Locate the Node.js executable used by the npm freebuff launcher.
@@ -285,22 +276,55 @@ pub struct SetupStatus {
 
 impl SetupStatus {
     pub fn ready(&self) -> bool {
-        self.freebuff.is_some() && self.node.is_some()
+        self.freebuff.is_some() && self.node.is_some() && self.npm.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ToolCheck {
+    pub version: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ToolCheck {
+    pub fn ok(&self) -> bool {
+        self.error.is_none() && self.version.is_some()
+    }
+
+    fn ok_version(version: String) -> Self {
+        Self {
+            version: Some(version),
+            error: None,
+        }
+    }
+
+    fn failed(message: String) -> Self {
+        Self {
+            version: None,
+            error: Some(message),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SetupVerification {
+    pub node: Option<ToolCheck>,
+    pub npm: Option<ToolCheck>,
+    pub freebuff: Option<ToolCheck>,
+}
+
+impl SetupVerification {
+    pub fn ready(&self) -> bool {
+        self.node.as_ref().is_some_and(ToolCheck::ok)
+            && self.npm.as_ref().is_some_and(ToolCheck::ok)
+            && self.freebuff.as_ref().is_some_and(ToolCheck::ok)
     }
 }
 
 fn path_env_display() -> String {
-    #[cfg(unix)]
-    {
-        let dirs = effective_path_dirs();
-        std::env::join_paths(dirs)
-            .map(|p| PathBuf::from(p).display().to_string())
-            .unwrap_or_default()
-    }
-    #[cfg(windows)]
-    {
-        std::env::var("PATH").unwrap_or_default()
-    }
+    std::env::join_paths(effective_path_dirs())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 pub fn setup_status() -> SetupStatus {
@@ -312,7 +336,200 @@ pub fn setup_status() -> SetupStatus {
     }
 }
 
-#[cfg(any(unix, test))]
+fn first_output_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.chars().take(160).collect())
+}
+
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let token = text
+        .split_whitespace()
+        .find(|part| part.chars().any(|c| c.is_ascii_digit()))?;
+    let token = token.trim_start_matches('v');
+    let mut parts = token
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty());
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn program_command(program: &Path, args: &[&str]) -> Command {
+    #[cfg(windows)]
+    {
+        let batch = program
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| matches!(ext.to_ascii_lowercase().as_str(), "cmd" | "bat"))
+            .unwrap_or(false);
+        if batch {
+            let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| OsString::from("cmd.exe"));
+            let mut cmd = Command::new(comspec);
+            cmd.arg("/d").arg("/c").arg(program);
+            cmd.args(args);
+            return cmd;
+        }
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    cmd
+}
+
+fn run_tool_check(mut cmd: Command, label: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("{label} could not start: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{label} timed out"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{label} failed to run: {e}"));
+            }
+        }
+    }
+    let mut stdout = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_string(&mut stdout);
+    }
+    let mut stderr = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut stderr);
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("{label} failed to finish: {e}"))?;
+    if !status.success() {
+        let detail = first_output_line(&stderr).or_else(|| first_output_line(&stdout));
+        let how = status
+            .code()
+            .map(|code| format!("exit code {code}"))
+            .unwrap_or_else(|| "an error".into());
+        return Err(match detail {
+            Some(detail) => format!("{label} failed ({how}): {detail}"),
+            None => format!("{label} failed ({how})."),
+        });
+    }
+    Ok(first_output_line(&stdout)
+        .or_else(|| first_output_line(&stderr))
+        .unwrap_or_default())
+}
+
+fn check_node(path: &Path) -> ToolCheck {
+    let mut cmd = Command::new(path);
+    cmd.arg("--version");
+    match run_tool_check(cmd, "Node.js") {
+        Ok(raw) => {
+            let version = if raw.is_empty() { None } else { Some(raw.clone()) };
+            match parse_version(&raw) {
+                Some(v) if v >= (18, 0, 0) => ToolCheck {
+                    version,
+                    error: None,
+                },
+                Some(_) => ToolCheck {
+                    version,
+                    error: Some(format!("Node.js 18 or newer is required; found {raw}.")),
+                },
+                None => ToolCheck {
+                    version,
+                    error: Some(
+                        "Could not read the Node.js version. Install Node.js 18 or newer.".into(),
+                    ),
+                },
+            }
+        }
+        Err(e) => ToolCheck::failed(e),
+    }
+}
+
+fn check_npm(path: &Path, path_env: Option<&OsString>) -> ToolCheck {
+    let mut cmd = program_command(path, &["--version"]);
+    if let Some(path_env) = path_env {
+        cmd.env("PATH", path_env);
+    }
+    match run_tool_check(cmd, "npm") {
+        Ok(version) if !version.is_empty() => ToolCheck::ok_version(version),
+        Ok(_) => ToolCheck::failed("npm did not report a version.".into()),
+        Err(e) => ToolCheck::failed(e),
+    }
+}
+
+fn check_freebuff(cwd: &Path, path_env: Option<&OsString>) -> ToolCheck {
+    let spec = match spec_with(
+        cwd,
+        vec![OsString::from("--version")],
+        "freebuff --version".into(),
+    ) {
+        Ok(spec) => spec,
+        Err(e) => return ToolCheck::failed(e),
+    };
+    let mut cmd = Command::new(&spec.program);
+    cmd.args(&spec.args).current_dir(&spec.cwd);
+    if let Some(path_env) = path_env {
+        cmd.env("PATH", path_env);
+    }
+    match run_tool_check(cmd, "freebuff") {
+        Ok(version) => ToolCheck::ok_version(version),
+        Err(e) => ToolCheck::failed(e),
+    }
+}
+
+fn setup_path_env(status: &SetupStatus) -> Option<OsString> {
+    let mut preferred = Vec::new();
+    for path in [
+        status.node.as_deref(),
+        status.npm.as_deref(),
+        status.freebuff.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(dir) = path.parent() {
+            push_unique_path(&mut preferred, dir.to_path_buf());
+        }
+    }
+    effective_path_env(&preferred)
+}
+
+/// Run the setup tools (node, npm, freebuff) and check their versions.
+pub fn verify_setup(status: &SetupStatus) -> SetupVerification {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let path_env = setup_path_env(status);
+    SetupVerification {
+        node: status.node.as_deref().map(check_node),
+        npm: status
+            .npm
+            .as_deref()
+            .map(|path| check_npm(path, path_env.as_ref())),
+        freebuff: status
+            .freebuff
+            .as_ref()
+            .map(|_| check_freebuff(&cwd, path_env.as_ref())),
+    }
+}
+
 fn push_unique_path(dirs: &mut Vec<PathBuf>, path: PathBuf) {
     if path.as_os_str().is_empty() {
         return;
@@ -491,7 +708,41 @@ fn effective_path_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-#[cfg(unix)]
+#[cfg(windows)]
+fn effective_path_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            push_unique_path(&mut dirs, dir);
+        }
+    }
+    for var in ["FREEBUFF_BIN", "FREEBUFF_NODE"] {
+        if let Some(value) = std::env::var_os(var) {
+            if let Some(parent) = PathBuf::from(value).parent().map(Path::to_path_buf) {
+                push_unique_path(&mut dirs, parent);
+            }
+        }
+    }
+    if let Some(value) = std::env::var_os("NVM_SYMLINK") {
+        push_unique_path(&mut dirs, PathBuf::from(value));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        push_unique_path(&mut dirs, PathBuf::from(appdata).join("npm"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        push_unique_path(&mut dirs, local.join("Programs").join("nodejs"));
+        push_unique_path(&mut dirs, local.join("Volta").join("bin"));
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        push_unique_path(&mut dirs, PathBuf::from(program_files).join("nodejs"));
+    }
+    if let Some(program_files_x86) = std::env::var_os("ProgramFiles(x86)") {
+        push_unique_path(&mut dirs, PathBuf::from(program_files_x86).join("nodejs"));
+    }
+    dirs
+}
+
 fn effective_path_env(preferred: &[PathBuf]) -> Option<OsString> {
     let mut dirs = effective_path_dirs();
     for dir in preferred.iter().rev() {
@@ -765,6 +1016,14 @@ mod tests {
             assert!(dirs.contains(&expected), "missing {expected:?} in {dirs:?}");
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn parses_tool_versions() {
+        assert_eq!(parse_version("v18.0.0"), Some((18, 0, 0)));
+        assert_eq!(parse_version("Node.js v20.11.1\n"), Some((20, 11, 1)));
+        assert_eq!(parse_version("freebuff 0.2.3"), Some((0, 2, 3)));
+        assert_eq!(parse_version("no version here"), None);
     }
 
     #[test]

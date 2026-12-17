@@ -24,7 +24,7 @@ Rustbuff is not affiliated with Freebuff or Codebuff. It uses the official Freeb
 
   When Rustbuff CLI is opened from the macOS or Linux app icon, it also looks for `freebuff` and `node` in common npm, Homebrew, Volta, nvm, and `/usr/local/bin` folders. It passes those folders to the child process in `PATH`.
 
-Rustbuff CLI opens a **Setup helper** on first run when Node.js, npm, or `freebuff` is missing. The helper shows what it found, can open the Node.js download page, and can run `npm install -g freebuff` in the Terminal view. Use **Setup** and **Diagnostics** in the toolbar to open these windows later. The Diagnostics window shows the paths Rustbuff found and can copy a report for a bug report.
+Rustbuff CLI opens a **Setup helper** on first run when Node.js, npm, or `freebuff` is missing. The helper guides you through installing Node.js 18 or newer, opens the Node.js download page, and can run `npm install -g freebuff` in the Terminal view. It then runs `node --version`, `npm --version`, and `freebuff --version` to verify the tools. If a check fails, press **Retry** after fixing the problem. Use **Setup** and **Diagnostics** in the toolbar to open these windows later. The Diagnostics window shows the paths Rustbuff found and can copy a report for a bug report.
 
 ### Windows 10 / 11
 
