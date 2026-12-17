@@ -106,9 +106,9 @@ jobs:
           if ($bytes.Length -lt 100000) { throw "Installer is too small" }
           if ([Text.Encoding]::ASCII.GetString($bytes, 0, 2) -ne 'MZ') { throw "Installer is not a Windows executable" }
           if ([string]::IsNullOrWhiteSpace((Get-Content "upload/rustbuff-windows-${{ matrix.arch }}-setup.exe.sig" -Raw))) { throw "Installer signature is empty" }
-          $versionOut = & target/release/rustbuff-cli.exe --version
+          $versionOut = & .\target\release\rustbuff-cli.exe --version
           if ($LASTEXITCODE -ne 0 -or -not ($versionOut -match 'rustbuff-cli')) { throw "CLI smoke test failed: $versionOut" }
-          $rawOut = & "upload/rustbuff-cli-windows-${{ matrix.arch }}.exe" --version
+          $rawOut = & ".\upload\rustbuff-cli-windows-${{ matrix.arch }}.exe" --version
           if ($LASTEXITCODE -ne 0 -or -not ($rawOut -match 'rustbuff-cli')) { throw "Raw CLI smoke test failed: $rawOut" }
 
       - name: Package (macOS)
