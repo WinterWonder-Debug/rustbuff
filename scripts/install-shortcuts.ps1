@@ -5,7 +5,7 @@ $icon = Join-Path $root "rustbuff\icons\icon.ico"
 $apps = @(
     @{ Name = "Rustbuff"; Target = Join-Path $root "rustbuff\target\release\rustbuff.exe" },
     # The AppUserModelID lets Windows show toasts as "Rustbuff CLI" with its icon.
-    @{ Name = "Rustbuff CLI"; Target = Join-Path $root "target\release\rustbuff-cli.exe"; AppId = "Rustbuff.CLI" }
+    @{ Name = "Rustbuff CLI"; Target = Join-Path $root "target\release\rustbuff-cli-launcher.exe"; AppId = "Rustbuff.CLI" }
 )
 $desktop = [Environment]::GetFolderPath("Desktop")
 $programs = [Environment]::GetFolderPath("Programs")

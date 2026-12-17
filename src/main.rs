@@ -1,5 +1,3 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod app;
 mod files;
 mod manicode;
@@ -31,6 +29,26 @@ fn window_icon() -> Option<egui::IconData> {
     })
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetConsoleProcessList(process_list: *mut u32, process_count: u32) -> u32;
+    fn FreeConsole() -> i32;
+}
+
+/// When Windows starts this console program by itself (double-click, Explorer),
+/// it creates a console window just for us. Drop that console before starting
+/// the GUI. If cmd or PowerShell started us, the shell shares the console, so keep it.
+#[cfg(windows)]
+fn detach_console_if_alone() {
+    let mut pid = 0u32;
+    if unsafe { GetConsoleProcessList(&mut pid, 1) } == 1 {
+        unsafe {
+            FreeConsole();
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     if std::env::args()
         .skip(1)
@@ -39,6 +57,8 @@ fn main() -> eframe::Result {
         println!("rustbuff-cli {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    #[cfg(windows)]
+    detach_console_if_alone();
     let saved = settings::load();
     let size = saved.window.unwrap_or([1220.0, 840.0]);
     let size = [size[0].clamp(860.0, 4000.0), size[1].clamp(560.0, 3000.0)];

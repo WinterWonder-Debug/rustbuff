@@ -100,7 +100,7 @@ cargo build --release
 ## Run
 
 - **CLI client:**
-  - Windows: `target\release\rustbuff-cli.exe`
+  - Windows: `target\release\rustbuff-cli.exe` (or `rustbuff-cli-launcher.exe` to start without a console window)
   - macOS / Linux: `./target/release/rustbuff-cli`
 - **Desktop shell:**
   - Windows: `rustbuff\target\release\rustbuff.exe`
@@ -125,8 +125,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install-shortcuts.ps1 -Remove
 The latest release page has prebuilt packages for Windows, macOS, and Linux:
 
 - `rustbuff-windows-x64-setup.exe` / `rustbuff-windows-arm64-setup.exe` — Windows installer for both apps with Start Menu shortcuts and uninstall
-- `rustbuff-windows-x64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for x64 Windows
-- `rustbuff-windows-arm64.zip` — `rustbuff.exe` and `rustbuff-cli.exe` for ARM64 Windows
+- `rustbuff-windows-x64.zip` — `rustbuff.exe`, `rustbuff-cli.exe`, and `rustbuff-cli-launcher.exe` (starts Rustbuff CLI without a console window) for x64 Windows
+- `rustbuff-windows-arm64.zip` — `rustbuff.exe`, `rustbuff-cli.exe`, and `rustbuff-cli-launcher.exe` (starts Rustbuff CLI without a console window) for ARM64 Windows
 - `rustbuff-macos-arm64.dmg` — `Rustbuff.app` and `Rustbuff CLI.app` for Apple Silicon
 - `rustbuff-macos-intel.dmg` — `Rustbuff.app` and `Rustbuff CLI.app` for Intel Macs
 - `rustbuff-macos-arm64.tar.gz` / `rustbuff-macos-intel.tar.gz` — raw binaries for macOS
