@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#ececec">
   <title>Droid Tycoon · Base Command</title>
   <meta name="description" content="Player-based Fortnite Star Wars Droid Tycoon base overview, income planner, rebirth path, Droidex, Scourgedex and fusion guide.">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=6">
   <script>try{if(localStorage.getItem('dt-theme')==='dark')document.documentElement.dataset.theme='dark';}catch(e){}</script>
 </head>
 <body>
@@ -38,6 +38,7 @@
     <button class="tab-btn" type="button" data-action="tab" data-tab="fusion"><span class="tab-ico">⚗</span>Fusion lab</button>
     <button class="tab-btn" type="button" data-action="tab" data-tab="droidex"><span class="tab-ico">▤</span>Droidex</button>
     <button class="tab-btn" type="button" data-action="tab" data-tab="scourgedex"><span class="tab-ico">☠</span>Scourgedex</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="players"><span class="tab-ico">☺</span>Players</button>
   </nav>
 
   <main id="app">
@@ -47,6 +48,7 @@
     <section class="tab-panel" id="tab-fusion" data-panel="fusion"></section>
     <section class="tab-panel" id="tab-droidex" data-panel="droidex"></section>
     <section class="tab-panel" id="tab-scourgedex" data-panel="scourgedex"></section>
+    <section class="tab-panel" id="tab-players" data-panel="players"></section>
   </main>
 
   <footer class="footer">
@@ -66,8 +68,8 @@
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="data.js?v=2"></script>
-  <script src="app.js?v=5"></script>
+  <script src="data.js?v=3"></script>
+  <script src="app.js?v=6"></script>
   <script>
     (function () {
       var btn = document.getElementById('themeToggle');

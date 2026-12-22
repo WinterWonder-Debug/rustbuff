@@ -1176,6 +1176,279 @@
       </section>`;
   }
 
+  /* ---------- players (published bases) ---------- */
+  const PUB_KEY = 'droidTycoonPublished.v1';
+  const PLAYER_USER_RE = /^[a-z0-9_.-]{3,20}$/;
+  const playerCtx = { q: '', results: null, searchSeq: 0, searchError: '', searchTimer: null, viewed: null, viewedUsername: '', viewError: '', loading: false, busy: false };
+
+  function pubStore(v) {
+    try { if (v) localStorage.setItem(PUB_KEY, JSON.stringify(v)); else localStorage.removeItem(PUB_KEY); } catch (e) { /* ignore */ }
+  }
+  function pubLoad() {
+    try { const v = JSON.parse(localStorage.getItem(PUB_KEY) || 'null'); return v && v.username && v.key ? v : null; } catch (e) { return null; }
+  }
+  async function dtApi(query, opts) {
+    const res = await fetch('api.php' + query, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+      err.status = res.status; err.code = data && data.code;
+      throw err;
+    }
+    return data;
+  }
+  function fmtAgo(iso) {
+    const t = Date.parse(iso);
+    if (!isFinite(t)) return 'unknown time';
+    const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 45) return 'just now';
+    if (sec < 3600) return Math.floor(sec / 60) + ' min ago';
+    if (sec < 86400) return Math.floor(sec / 3600) + ' h ago';
+    if (sec < 86400 * 30) return Math.floor(sec / 86400) + ' d ago';
+    return new Date(t).toLocaleDateString();
+  }
+  function buildPublishState() {
+    return { version: 2, profile: state.profile, inventory: state.inventory, droidex: state.droidex, scourgedex: state.scourgedex, layout: state.layout };
+  }
+  function buildSummary() {
+    const ev = evaluateLayout(state.layout, state);
+    const own = inventoryEntries();
+    return {
+      income: Math.round(ev.totalCps * 100) / 100,
+      multiplier: Math.round(ev.multiplier * 100) / 100,
+      hive: Math.round(ev.hiveMult * 100) / 100,
+      filled: ev.filled,
+      types: own.length,
+      copies: own.reduce((sum, e) => sum + e.count, 0),
+      path: state.profile.path,
+      rebirth: state.profile.rebirth,
+      prestige: state.profile.prestige,
+    };
+  }
+  async function publishMine() {
+    if (playerCtx.busy) return;
+    const input = $('#pubUser');
+    const username = String(input ? input.value : '').trim().toLowerCase();
+    if (!PLAYER_USER_RE.test(username)) { toast('Username needs 3-20 letters, digits, dot, dash or underscore.'); if (input) input.focus(); return; }
+    if (!inventoryEntries().length) { toast('Add droids first. Your base is empty.'); return; }
+    const pub = pubLoad();
+    if (pub && pub.username !== username) { toast('This browser already publishes @' + pub.username + '. Remove it first to publish under another username.'); return; }
+    const key = pub ? pub.key : '';
+    const bodyTxt = JSON.stringify({ username, state: buildPublishState(), summary: buildSummary(), key });
+    if (bodyTxt.length > 250000) { toast('Your base data is too large to publish.'); return; }
+    playerCtx.busy = true;
+    const btn = $('[data-action="player-publish"]');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await dtApi('?action=publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: bodyTxt });
+      pubStore({ username: res.username, key: res.key });
+      toast('Published as @' + res.username + '. Players can find you in the Players tab.');
+      if (playerCtx.viewedUsername === res.username) await loadPlayer(res.username, true);
+      renderPlayers();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      playerCtx.busy = false;
+      const b2 = $('[data-action="player-publish"]'); if (b2) b2.disabled = false;
+    }
+  }
+  async function unpublishMine(username) {
+    const pub = pubLoad();
+    if (!pub || pub.username !== username) { toast('This browser does not hold the key for @' + username + '.'); return; }
+    if (!confirmAction('Remove @' + username + ' from the player search? Your local save stays in this browser.')) return;
+    if (playerCtx.busy) return;
+    playerCtx.busy = true;
+    try {
+      await dtApi('?action=unpublish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, key: pub.key }) });
+      pubStore(null);
+      if (playerCtx.viewedUsername === username) { playerCtx.viewed = null; playerCtx.viewedUsername = ''; playerCtx.viewError = ''; }
+      toast('Removed @' + username + ' from the player list.');
+      renderPlayers();
+    } catch (err) {
+      toast(err.message);
+    } finally { playerCtx.busy = false; }
+  }
+  async function searchPlayers(q) {
+    const query = String(q || '').trim();
+    const seq = ++playerCtx.searchSeq;
+    playerCtx.searchError = '';
+    if (query.length < 2) {
+      playerCtx.results = null;
+      const r = $('#playerResults'); if (r) r.innerHTML = playerResultsHtml();
+      return;
+    }
+    playerCtx.results = null;
+    const r = $('#playerResults'); if (r) r.innerHTML = '<div class="empty-note">Searching…</div>';
+    try {
+      const data = await dtApi('?action=search&q=' + encodeURIComponent(query));
+      if (seq !== playerCtx.searchSeq) return;
+      playerCtx.results = Array.isArray(data && data.results) ? data.results : [];
+    } catch (err) {
+      if (seq !== playerCtx.searchSeq) return;
+      playerCtx.results = [];
+      playerCtx.searchError = err.message || 'Search failed.';
+    }
+    const r2 = $('#playerResults'); if (r2) r2.innerHTML = playerResultsHtml();
+  }
+  async function loadPlayer(username, silent = false) {
+    const u = String(username || '').trim().toLowerCase();
+    if (!u) return;
+    if (!silent) {
+      playerCtx.viewed = null; playerCtx.viewedUsername = u; playerCtx.viewError = '';
+      const v = $('#playerView'); if (v) v.innerHTML = `<div class="empty-note">Loading @${esc(u)}…</div>`;
+    }
+    playerCtx.loading = true;
+    try {
+      const rec = await dtApi('?action=profile&username=' + encodeURIComponent(u));
+      if (playerCtx.viewedUsername !== u) return;
+      const changed = !playerCtx.viewed || playerCtx.viewed.updated_at !== rec.updated_at;
+      playerCtx.viewed = rec; playerCtx.viewError = '';
+      if (changed) { const v = $('#playerView'); if (v) v.innerHTML = playerViewHtml(rec); }
+    } catch (err) {
+      if (playerCtx.viewedUsername !== u) return;
+      if (silent && playerCtx.viewed) return;
+      playerCtx.viewed = null; playerCtx.viewError = err.message || 'Player not found.';
+      const v = $('#playerView'); if (v) v.innerHTML = `<div class="empty-note">@${esc(u)}: ${esc(playerCtx.viewError)}</div>`;
+    } finally { playerCtx.loading = false; }
+  }
+  function playerResultsHtml() {
+    const q = String(playerCtx.q || '').trim();
+    if (q.length < 2) return '<div class="empty-note">Type at least 2 characters of a username or player name.</div>';
+    if (playerCtx.results === null) return '<div class="empty-note">Searching…</div>';
+    if (playerCtx.searchError) return `<div class="empty-note">Search failed: ${esc(playerCtx.searchError)}</div>`;
+    if (!playerCtx.results.length) return `<div class="empty-note">No published base matches “${esc(q)}”.</div>`;
+    return playerCtx.results.map(rec => {
+      const sum = rec.summary || {};
+      return `<button class="player-row" type="button" data-action="player-open" data-username="${esc(rec.username)}"><div class="grow"><div class="nm">${esc(rec.display_name || rec.username)} <span class="dim">@${esc(rec.username)}</span></div><div class="sb">${sum.income ? fmtRate(Number(sum.income) || 0) + ' · ' : ''}${sum.filled != null ? Number(sum.filled) + '/31 slots · ' : ''}${sum.types != null ? Number(sum.types) + ' droid types · ' : ''}Path ${Number(sum.path) || 1} · rebirth ${Number(sum.rebirth) || 0} · updated ${esc(fmtAgo(rec.updated_at))}</div></div><span class="go">View →</span></button>`;
+    }).join('');
+  }
+  function roSlot(b, index, e, ev) {
+    if (!e) return `<div class="slot ro is-empty"><span class="slot-empty-text">Empty ${esc(b.cls)} slot</span></div>`;
+    const d = byId.get(e.id); if (!d) return '';
+    const match = d.cls === b.cls;
+    const getsHive = !d.iconic && (e.variant === 'scourge' || b.key === ev.spBay);
+    let shown, share = '';
+    if (d.iconic) { shown = '+' + iconicPctLabel(d); share = ' share'; }
+    else {
+      let raw = d.income[e.variant] || 0; if (match) raw *= 1.1; if (getsHive) raw *= ev.hiveMult;
+      shown = fmtNum(raw); share = '/s';
+    }
+    return `<div class="slot ro" data-tip="droid" data-id="${esc(d.id)}" data-variant="${esc(e.variant)}">
+      ${fusionMark(d)}
+      ${face(d, e.variant, 'face-md')}
+      <span class="slot-name">${esc(d.name)}</span>
+      <span class="slot-income">${shown}${share}</span>
+      <span class="slot-tags">${d.iconic ? '<span class="vchip v-iconic">Iconic</span>' : vchip(e.variant)}${match && !d.iconic ? '<span class="slot-tag lead">+10% match</span>' : ''}${getsHive ? '<span class="slot-tag hive">Hive</span>' : ''}${d.cls === 'Protocol' ? '<span class="slot-tag">Protocol</span>' : ''}</span>
+    </div>`;
+  }
+  function roBayPanel(b, ev) {
+    const bayEv = ev.bays[b.key];
+    const p = ev.layout.protocols[b.key];
+    const pD = p ? byId.get(p.id) : null;
+    let proto;
+    if (pD) {
+      proto = `<div class="protocol-slot ro" data-tip="droid" data-id="${esc(pD.id)}" data-variant="${esc(p.variant)}">${face(pD, p.variant, 'face-sm')}<span><span class="p-name">${esc(pD.name)}</span><span class="p-sub" style="display:block">${esc(protocolSlotSub(p))}</span></span><span class="p-mult">${esc(protocolMultLabel(p))}<small>protocol credit slot</small></span></div>`;
+    } else {
+      proto = `<div class="protocol-slot ro is-empty"><span class="face face-sm" style="background:var(--surface2);color:var(--muted);display:grid;place-items:center">∅</span><span><span class="p-name">No protocol droid</span><span class="p-sub" style="display:block">This bay gets no protocol bonus</span></span><span class="p-mult">—<small>protocol credit slot</small></span></div>`;
+    }
+    return `<section class="bay bay-${b.key}">
+      <div class="bay-head"><div class="bay-head-icon">${b.icon}</div><div><div class="bay-title">${esc(b.name)} <span class="badge badge-muted">${esc(b.cls)}</span></div><div class="bay-sub">${esc(b.blurb)} · ${bayEv.filled}/${b.slots} slots filled</div></div>
+        <div class="bay-stats"><div class="bay-cps"><b>${fmtRate(bayEv.cps * ev.multiplier)}</b><span>${fmtNum(bayEv.base)}/s × ${trimNum(bayEv.protocolMult.toFixed(2))} bay × ${trimNum(ev.multiplier.toFixed(2))} credit</span></div></div></div>
+      <div class="protocol-row"><span class="protocol-label">Protocol credit slot</span>${proto}</div>
+      <div class="slot-grid">${Array.from({ length: b.slots }, (_, i) => roSlot(b, i, ev.layout[b.key][i], ev)).join('')}</div>
+    </section>`;
+  }
+  function playerInventoryHtml(s) {
+    const entries = inventoryEntries(s).sort((a, b) => (b.droid.income?.[b.variant] || 0) - (a.droid.income?.[a.variant] || 0) || a.droid.name.localeCompare(b.droid.name));
+    if (!entries.length) return '<div class="empty-note">This player has not added any droids.</div>';
+    const used = usageCounts(s.layout);
+    const compKey = s.profile.companion;
+    return `<div class="player-inv">${entries.map(e => {
+      const d = e.droid; const onBase = used[e.key] || 0;
+      const meta = d.income ? fmtRate(d.income[e.variant]) : `${d.iconicEffect || '15%'} iconic share`;
+      return `<div class="inv-item">${face(d, e.variant, 'face-sm')}<div class="inv-info"><div class="inv-name">${esc(d.name)}</div><div class="inv-meta">${d.iconic ? '<span class="vchip v-iconic">Iconic</span>' : vchip(e.variant)}<span class="mono">${meta}</span>${onBase ? `<span class="badge badge-muted">${onBase} in base</span>` : ''}${compKey === e.key ? '<span class="badge badge-green">Companion</span>' : ''}</div></div><div class="inv-qty"><b>×${e.count}</b></div></div>`;
+    }).join('')}</div>`;
+  }
+  function playerViewHtml(rec) {
+    const s = normalizeState(rec.state);
+    if (!s) return `<div class="empty-note">@${esc(rec.username)} has a save this planner cannot read.</div>`;
+    if (!s.layout) s.layout = emptyLayout();
+    s.layout = normalizeLayout(s.layout, s);
+    const ev = evaluateLayout(s.layout, s);
+    const cm = ev.credits;
+    const comp = companionInfo(s);
+    const own = inventoryEntries(s);
+    const copies = own.reduce((sum, e) => sum + e.count, 0);
+    const benchCount = benchFor(s.layout, s, availableCounts(s)).reduce((sum, e) => sum + e.count, 0);
+    const dex = collectionPct(s);
+    const scgCount = nonIconics.filter(d => s.scourgedex[d.id]).length;
+    const prestige = Math.max(0, parseInt(s.profile.prestige, 10) || 0);
+    const displayName = s.profile.name || rec.display_name || rec.username;
+    return `<div class="panel-head"><div><span class="eyebrow">Live player base</span><h2>${esc(displayName)} <span class="dim">@${esc(rec.username)}</span></h2><div class="sub">Last updated ${esc(fmtAgo(rec.updated_at))}. This view refreshes by itself while it is open.</div></div><div class="right"><span class="badge badge-green">Live</span></div></div>
+      <div class="kpi-row" style="margin-top:12px">
+        <div class="kpi"><div class="kpi-glow"></div><div class="kpi-label">Estimated base income</div><div class="kpi-value">${fmtRate(ev.totalCps)}</div><div class="kpi-sub">${fmtRate(ev.totalCps * 60)} per min · before active play and events</div></div>
+        <div class="kpi kpi-cyan"><div class="kpi-glow"></div><div class="kpi-label">Credit multiplier</div><div class="kpi-value">${trimNum(ev.multiplier.toFixed(2))}<small>×</small></div><div class="kpi-sub">Collection +${fmtPct(cm.collection)} · other +${fmtPct(cm.other)}<br>Companion &amp; event +${fmtPct(cm.auto + cm.extra)}</div></div>
+        <div class="kpi kpi-violet"><div class="kpi-glow"></div><div class="kpi-label">Hive Mind</div><div class="kpi-value">×${ev.hiveMult.toFixed(2)}</div><div class="kpi-sub">${ev.hiveCount} counted · ${ev.placedScourge} placed${ev.spBay ? ' · Scourge Prime +5' : ''}</div></div>
+        <div class="kpi kpi-green"><div class="kpi-glow"></div><div class="kpi-label">Base slots filled</div><div class="kpi-value">${ev.filled}<small>/ 31</small></div><div class="kpi-sub">Protocol slots ${ev.protocolUsed}/3 · ${benchCount} on bench<br>${copies} droid copies owned</div></div>
+      </div>
+      <section class="panel" style="margin-top:16px">
+        <div class="panel-head"><div><span class="eyebrow">Base map</span><h2>${esc(displayName)}'s layout</h2><div class="sub">31 income slots across three bays and one protocol credit slot per bay. Read-only view of what this player published.</div></div></div>
+        <div class="player-bays">${BAYS.map(b => roBayPanel(b, ev)).join('')}</div>
+      </section>
+      <div class="base-top" style="margin-top:16px">
+        <section class="panel">
+          <div class="panel-head"><div><span class="eyebrow">Player setup</span><h2>Path ${Number(s.profile.path) || 1} · rebirth ${Number(s.profile.rebirth) || 0}</h2><div class="sub">${prestige ? prestige + ' Scourgedex prestige' + (prestige === 1 ? '' : 's') : 'No Scourgedex prestiges'} · Droidex bonus +${fmtPct(dex)} · Scourgedex ${scgCount}/${nonIconics.length}</div></div></div>
+          <div class="bonus-line"><span>Rebirth path</span><b>Path ${Number(s.profile.path) || 1}, rebirth ${Number(s.profile.rebirth) || 0}</b></div>
+          <div class="bonus-line"><span>Other credit bonus</span><b>+${fmtPct(Number(s.profile.otherBonusPct) || 0)}</b></div>
+          <div class="bonus-line"><span>Companion &amp; event bonus</span><b>+${fmtPct(cm.auto + cm.extra)}</b></div>
+          <div class="bonus-line"><span>Droidex collection bonus</span><b>+${fmtPct(cm.collection)}</b></div>
+          <div class="bonus-line total"><span>Total credit multiplier</span><b>${trimNum(ev.multiplier.toFixed(2))}×</b></div>
+          <div class="companion-box ${comp.key ? '' : 'none'}" style="margin-top:12px">
+            <div class="row" style="gap:9px">${comp.droid ? face(comp.droid, comp.variant, 'face-sm') : '<span class="face face-sm" style="display:grid;place-items:center;background:var(--surface2);color:var(--muted)">∅</span>'}<div><div style="font-weight:800;font-size:12.5px">${esc(comp.name)}${comp.droid && !comp.droid.iconic ? ' · ' + esc(VARIANT_LABEL[comp.variant]) : ''}</div><div class="muted" style="font-size:11px">${comp.creditPct ? `+${fmtPct(comp.creditPct)} credit multiplier applied` : comp.key ? 'Perk active on companion' : 'No perk enabled'}</div></div></div>
+            <div class="perk-line">${comp.key ? `<b>Perk enabled:</b> ${esc(comp.perk)}` : esc(comp.perk)}</div>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><div><span class="eyebrow">Droid setup</span><h2>Owned droids</h2><div class="sub">${own.length} droid types, ${copies} copies in total. Droids marked “in base” are in the layout above.</div></div></div>
+          ${playerInventoryHtml(s)}
+        </section>
+      </div>`;
+  }
+  function renderPlayers() {
+    const root = $('#tab-players'); if (!root) return;
+    const pub = pubLoad();
+    const pubUser = pub ? pub.username : '';
+    const prefill = pubUser || String(state.profile.name || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20);
+    let viewHtml;
+    if (playerCtx.viewed) viewHtml = playerViewHtml(playerCtx.viewed);
+    else if (playerCtx.viewedUsername && playerCtx.viewError) viewHtml = `<div class="empty-note">@${esc(playerCtx.viewedUsername)}: ${esc(playerCtx.viewError)}</div>`;
+    else if (playerCtx.viewedUsername) viewHtml = `<div class="empty-note">Loading @${esc(playerCtx.viewedUsername)}…</div>`;
+    else viewHtml = '<div class="empty-note">Search for a username above to see that player\'s base layout and droid setup. Use “Publish my base” to share your own.</div>';
+    root.innerHTML = `
+      <div class="page-head"><div><span class="eyebrow">Player bases</span><h1>Search players by username</h1><p>Publish your own base, then search any username to see that player's live layout: every bay, the protocol slots, their droid collection and income estimate. The view updates by itself when they publish a change.</p></div><div class="right">${pubUser ? `<span class="badge badge-green">Your base is live: @${esc(pubUser)}</span>` : ''}</div></div>
+      <div class="base-top players-top">
+        <section class="panel">
+          <div class="panel-head"><div><span class="eyebrow">Publish my base</span><h2>${pubUser ? 'Update your public base' : 'Share your base'}</h2><div class="sub">Your username is how other players find you. Only your base layout, droid collection and profile stats are published.</div></div></div>
+          <div class="field"><label for="pubUser">Username</label><input id="pubUser" class="input" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="3-20 letters, digits, . _ -" value="${esc(prefill)}"><span class="field-hint">3-20 characters. Letters, digits, dot, dash and underscore only.</span></div>
+          <div class="row-wrap" style="margin-top:10px">
+            <button class="btn btn-gold btn-sm" type="button" data-action="player-publish">${pubUser ? 'Update @' + esc(pubUser) : 'Publish my base'}</button>
+            ${pubUser ? `<button class="btn btn-rose btn-sm" type="button" data-action="player-unpublish" data-username="${esc(pubUser)}">Remove from players</button>` : ''}
+          </div>
+          ${pubUser ? `<p class="field-hint" style="margin-top:8px">Published from this browser as @${esc(pubUser)}. After you change your droids or layout, press Update.</p>` : ''}
+        </section>
+        <section class="panel">
+          <div class="panel-head"><div><span class="eyebrow">Find a player</span><h2>Username search</h2><div class="sub">Search by username or player name. Click a result to open that player's live base.</div></div></div>
+          <div class="search-box"><input id="playerSearchInput" class="input" type="text" placeholder="Type a username…" value="${esc(playerCtx.q || '')}" autocomplete="off" spellcheck="false"></div>
+          <div id="playerResults" class="player-results">${playerResultsHtml()}</div>
+        </section>
+      </div>
+      <section class="panel section-gap" id="playerViewPanel" style="margin-top:16px">
+        <div id="playerView">${viewHtml}</div>
+      </section>`;
+    if (playerCtx.viewedUsername && !playerCtx.viewed && !playerCtx.viewError && !playerCtx.loading) loadPlayer(playerCtx.viewedUsername);
+  }
+
   /* ---------- tooltips ---------- */
   function droidTipHtml(d, variant) {
     const v = d.iconic ? 'iconic' : (PLACE_VARIANTS.includes(variant) ? variant : 'default');
@@ -1354,7 +1627,7 @@
   }
 
   /* ---------- tabs + rendering ---------- */
-  const TAB_IDS = ['base', 'rebirth', 'droids', 'fusion', 'droidex', 'scourgedex'];
+  const TAB_IDS = ['base', 'rebirth', 'droids', 'fusion', 'droidex', 'scourgedex', 'players'];
   function normalizeAll() {
     state.layout = normalizeLayout(state.layout, state);
     if (state.profile.companion && !(state.inventory[state.profile.companion] > 0)) state.profile.companion = '';
@@ -1374,6 +1647,7 @@
       else if (activeTab === 'fusion') renderFusion();
       else if (activeTab === 'droidex') renderDroidex();
       else if (activeTab === 'scourgedex') renderScourgedex();
+      else if (activeTab === 'players') renderPlayers();
     } catch (err) {
       console.error(err);
       const panel = document.getElementById('tab-' + activeTab);
@@ -1533,6 +1807,9 @@
         commit(`Cleared the ${isProto ? 'protocol credit slot' : 'income slot'} in ${b.name}.`);
         break;
       }
+      case 'player-publish': publishMine(); break;
+      case 'player-unpublish': unpublishMine(el.dataset.username); break;
+      case 'player-open': loadPlayer(el.dataset.username); break;
       default: break;
     }
   });
@@ -1560,6 +1837,12 @@
   document.addEventListener('input', e => {
     const el = e.target; if (!el || !el.dataset) return;
     if (el.id === 'addSearch') { if (modalCtx && modalCtx.kind === 'add') { modalCtx.search = el.value; const r = $('#addResults'); if (r) r.innerHTML = addResultsHtml(el.value); } return; }
+    if (el.id === 'playerSearchInput') {
+      playerCtx.q = el.value;
+      clearTimeout(playerCtx.searchTimer);
+      playerCtx.searchTimer = setTimeout(() => searchPlayers(el.value), 220);
+      return;
+    }
     if (el.dataset.profile === 'name') { state.profile.name = el.value; save(); return; }
     const field = el.dataset.ui; if (!field) return;
     state.ui[field] = el.value; hideTip();
@@ -1600,6 +1883,11 @@
     state.layout = normalizeLayout(state.layout, state);
     if (state.profile.companion && !(state.inventory[state.profile.companion] > 0)) state.profile.companion = '';
     save(); syncTabs(); renderActive();
+    window.setInterval(() => {
+      if (activeTab === 'players' && playerCtx.viewedUsername && playerCtx.viewed && !playerCtx.busy && !playerCtx.loading && document.visibilityState !== 'hidden') {
+        loadPlayer(playerCtx.viewedUsername, true);
+      }
+    }, 20000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
