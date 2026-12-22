@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ececec">
+  <title>Droid Tycoon · Base Command</title>
+  <meta name="description" content="Player-based Fortnite Star Wars Droid Tycoon base overview, income planner, rebirth path, Droidex, Scourgedex and fusion guide.">
+  <link rel="stylesheet" href="styles.css?v=5">
+  <script>try{if(localStorage.getItem('dt-theme')==='dark')document.documentElement.dataset.theme='dark';}catch(e){}</script>
+</head>
+<body>
+  <div class="space-bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span>DT</span></div>
+      <div class="brand-text">
+        <div class="brand-title">Droid Tycoon <span>Base Command</span></div>
+        <div class="brand-sub">Fortnite · Star Wars · player base planner</div>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span class="meta-pill">Game v1.43</span>
+      <span class="meta-pill">Data checked Dec 21, 2026</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn btn-ghost btn-sm" type="button" data-action="load-demo">Load demo save</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-action="reset-save">Clear my save</button>
+      <button class="btn btn-ghost btn-sm theme-toggle" type="button" id="themeToggle" aria-pressed="false" aria-label="Switch to dark mode"><span class="theme-ico" aria-hidden="true">☾</span><span class="theme-label">Dark</span></button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="mainTabs" aria-label="Sections">
+    <button class="tab-btn is-active" type="button" data-action="tab" data-tab="base"><span class="tab-ico">◈</span>Base overview</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="rebirth"><span class="tab-ico">↻</span>Rebirth path</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="droids"><span class="tab-ico">◎</span>Droids</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="fusion"><span class="tab-ico">⚗</span>Fusion lab</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="droidex"><span class="tab-ico">▤</span>Droidex</button>
+    <button class="tab-btn" type="button" data-action="tab" data-tab="scourgedex"><span class="tab-ico">☠</span>Scourgedex</button>
+  </nav>
+
+  <main id="app">
+    <section class="tab-panel is-active" id="tab-base" data-panel="base"></section>
+    <section class="tab-panel" id="tab-rebirth" data-panel="rebirth"></section>
+    <section class="tab-panel" id="tab-droids" data-panel="droids"></section>
+    <section class="tab-panel" id="tab-fusion" data-panel="fusion"></section>
+    <section class="tab-panel" id="tab-droidex" data-panel="droidex"></section>
+    <section class="tab-panel" id="tab-scourgedex" data-panel="scourgedex"></section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <strong>Fan-made planner.</strong> Not affiliated with Epic Games, Lucasfilm or Disney. Income per droid is from the current tables; your base total is an estimate built from the multipliers you enter.
+    </div>
+    <div class="footer-src">Sources: DroidIndex droid, fusion and rebirth pages · Droid Tycoon Helper v1.43 (checked Dec 20, 2026) · Droidex by dubtrackr protocol and Kyber guides.</div>
+  </footer>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Dialog">
+      <button class="modal-close" type="button" data-action="close-modal" aria-label="Close">✕</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="data.js?v=2"></script>
+  <script src="app.js?v=5"></script>
+  <script>
+    (function () {
+      var btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      function sync() {
+        var dark = document.documentElement.dataset.theme === 'dark';
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+        btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+        btn.querySelector('.theme-ico').textContent = dark ? '☀' : '☾';
+        btn.querySelector('.theme-label').textContent = dark ? 'Light' : 'Dark';
+      }
+      btn.addEventListener('click', function () {
+        var dark = document.documentElement.dataset.theme === 'dark';
+        if (dark) delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = 'dark';
+        try { localStorage.setItem('dt-theme', dark ? 'light' : 'dark'); } catch (e) {}
+        sync();
+      });
+      sync();
+    })();
+  </script>
+</body>
+</html>

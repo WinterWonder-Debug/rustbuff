@@ -1,0 +1,12 @@
+{
+  "name": "locked-pip-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Test harness for the Locked Picture-in-Picture Chrome extension.",
+  "scripts": {
+    "test": "node tests/core.test.cjs && node tests/e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

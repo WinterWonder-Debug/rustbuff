@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Locked Picture-in-Picture",
+  "short_name": "Locked PiP",
+  "version": "1.0.0",
+  "description": "A locked floating video player. Hold Alt to move or resize. Plain clicks on the video do nothing.",
+  "minimum_chrome_version": "124",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Locked PiP - show the Open button (or press Alt+P on the page)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": ["activeTab", "scripting"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["core.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
