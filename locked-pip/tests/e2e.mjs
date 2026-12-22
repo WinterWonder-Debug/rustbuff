@@ -425,7 +425,9 @@ try {
     pipDoc.querySelector('.lp-stage').appendChild(stray);
   });
   await pipPage.waitForFunction(
-    () => !document.getElementById('site-end-screen') && Boolean(document.querySelector('.lp-video-box > video')),
+    () => !document.getElementById('site-end-screen') &&
+      !document.getElementById('site-stray') &&
+      Boolean(document.querySelector('.lp-video-box > video')),
     null,
     { timeout: 2000 }
   );
@@ -469,6 +471,61 @@ try {
     const video = document.querySelector('video');
     return Math.abs(video.currentTime - 25) < 0.8 && !video.paused;
   }, null, { timeout: 3000 });
+
+  // --- The site reloads the same video (for example a quality switch) --------
+  await page.evaluate(() => {
+    const video = documentPictureInPicture.window.document.querySelector('video');
+    video.load();
+  });
+  await pipPage.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return Boolean(video) && video.readyState >= 1 && !video.error &&
+      Boolean(document.querySelector('.lp-shield')) && Boolean(document.querySelector('.lp-controls'));
+  }, null, { timeout: 5000 });
+  assert.equal(pipPage.isClosed(), false, 'player stays open after a site reload of the video');
+  await waitForPaused(pipPage, false);
+  await pipPage.locator('.lp-btn-play').click();
+  await waitForPaused(pipPage, true);
+  await pipPage.locator('.lp-btn-play').click();
+  await waitForPaused(pipPage, false);
+  const afterReload = await videoState(pipPage);
+  assert.equal(afterReload.paused, false, 'play works after a site reload of the video');
+  assert.ok(afterReload.duration > 30, 'reloaded video has its full duration');
+
+  // --- The site swaps in a new video element and drops the old one -----------
+  await page.evaluate(() => {
+    const pipDoc = documentPictureInPicture.window.document;
+    const old = pipDoc.querySelector('video');
+    if (old) {
+      old.pause();
+    }
+    const next = document.createElement('video');
+    next.id = 'replacement-video';
+    next.src = 'trailer.mp4';
+    next.muted = true;
+    next.playsInline = true;
+    next.controls = true;
+    document.body.appendChild(next);
+    next.play().catch(() => {});
+    if (old) {
+      old.remove();
+    }
+  });
+  await pipPage.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return Boolean(video) && video.id === 'replacement-video' &&
+      Boolean(document.querySelector('.lp-video-box > #replacement-video')) &&
+      Boolean(document.querySelector('.lp-shield')) && Boolean(document.querySelector('.lp-controls'));
+  }, null, { timeout: 6000 });
+  await pipPage.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return !video.paused && video.readyState >= 2;
+  }, null, { timeout: 5000 });
+  assert.equal(
+    await pipPage.locator('.lp-btn-play').getAttribute('aria-label'),
+    'Pause',
+    'swapped video plays in the player'
+  );
 
   // --- Alt+click on the close X or a button never presses it ----------------
   const hoverToShowControls = async () => {
@@ -772,7 +829,7 @@ try {
       openHidden: root.querySelector('.lp-open').hidden
     };
   });
-  assert.match(launcher.text, /Locked Picture-in-Picture/);
+  assert.match(launcher.text, /Locked Picture-in-Picture v\d+\.\d+\.\d+/);
   assert.match(launcher.text, /Open PiP/);
   assert.equal(launcher.openHidden, false, 'Open PiP button is enabled');
 
@@ -834,6 +891,106 @@ try {
     return Boolean(panel && panel.classList.contains('lp-show'));
   });
   assert.equal(launcherStillOpen, false, 'launcher is not shown after a native close');
+
+  // --- A video that fails in the locked player falls back to Chrome's PiP --
+  await page.bringToFront();
+  await page.keyboard.press('Alt+P');
+  const pipPage4 = await findPipPage(context);
+  await pipPage4.waitForFunction(() => Boolean(document.querySelector('video')) && Boolean(document.querySelector('.lp-controls')));
+  await pipPage4.evaluate(() => document.querySelector('video').dispatchEvent(new Event('error')));
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    const host = document.getElementById('locked-pip-launcher-host');
+    const panel = host && host.shadowRoot && host.shadowRoot.querySelector('.lp-panel');
+    return Boolean(video) && video.isConnected && !documentPictureInPicture.window &&
+      Boolean(panel && panel.classList.contains('lp-show') && panel.classList.contains('lp-error'));
+  }, null, { timeout: 5000 });
+  const fallback = await page.evaluate(() => {
+    const root = document.getElementById('locked-pip-launcher-host').shadowRoot;
+    return {
+      videoConnected: document.querySelector('video').isConnected,
+      controls: document.querySelector('video').controls,
+      text: root.querySelector('.lp-panel').innerText.replace(/\s+/g, ' ').trim(),
+      button: root.querySelector('.lp-open').textContent,
+      openHidden: root.querySelector('.lp-open').hidden
+    };
+  });
+  assert.equal(fallback.videoConnected, true, 'failed video is back on the page');
+  assert.equal(fallback.controls, true, 'site controls come back after a playback error');
+  assert.match(fallback.text, /cannot move to the locked player/, 'fallback explains why');
+  assert.equal(fallback.button, 'Use Chrome PiP', 'fallback button names Chrome PiP');
+  assert.equal(fallback.openHidden, false, 'fallback button is shown');
+
+  await page.locator('#locked-pip-launcher-host .lp-open').click();
+  await page.waitForFunction(
+    () => document.pictureInPictureElement === document.querySelector('video'),
+    null,
+    { timeout: 5000 }
+  );
+  const nativePip = await page.evaluate(() => ({
+    video: document.querySelector('video') === document.pictureInPictureElement,
+    launcherShown: document.getElementById('locked-pip-launcher-host').shadowRoot.querySelector('.lp-panel').classList.contains('lp-show')
+  }));
+  assert.equal(nativePip.video, true, 'fallback opens a native PiP window for the video');
+  assert.equal(nativePip.launcherShown, false, 'launcher closes after Chrome PiP opens');
+  await page.evaluate(() => document.exitPictureInPicture());
+  await page.waitForFunction(() => !document.pictureInPictureElement, null, { timeout: 5000 });
+
+  // --- A site that clears the video and gives nothing back closes the player -
+  await page.bringToFront();
+  await page.keyboard.press('Alt+P');
+  const pipPage5 = await findPipPage(context);
+  await pipPage5.waitForFunction(() => Boolean(document.querySelector('video')) && Boolean(document.querySelector('.lp-controls')));
+  await page.evaluate(() => {
+    const video = documentPictureInPicture.window.document.querySelector('video');
+    video.removeAttribute('src');
+    video.load();
+  });
+  await page.waitForFunction(() => {
+    const host = document.getElementById('locked-pip-launcher-host');
+    const panel = host && host.shadowRoot && host.shadowRoot.querySelector('.lp-panel');
+    return !documentPictureInPicture.window &&
+      Boolean(panel && panel.classList.contains('lp-show')) &&
+      /removed or reloaded the video/.test(panel.innerText);
+  }, null, { timeout: 7000 });
+  assert.equal(
+    await page.evaluate(() => Boolean(document.querySelector('video')) && document.querySelector('video').isConnected),
+    true,
+    'video goes back to the page when the player closes for a removed video'
+  );
+
+  // --- The video goes back to the page when its old parent is gone ----------
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const video = document.querySelector('video');
+    const holder = document.createElement('div');
+    holder.id = 'old-player';
+    if (video) {
+      holder.appendChild(video);
+    }
+    document.body.appendChild(holder);
+  });
+  await page.keyboard.press('Alt+P');
+  const pipPage6 = await findPipPage(context);
+  await pipPage6.waitForFunction(() => Boolean(document.querySelector('video')) && Boolean(document.querySelector('.lp-controls')));
+  await page.evaluate(() => {
+    document.getElementById('old-player').remove();
+  });
+  await clickToolbar(sw);
+  await page.waitForFunction(() => {
+    const video = document.querySelector('video');
+    return Boolean(video) && video.isConnected && !documentPictureInPicture.window;
+  }, null, { timeout: 5000 });
+  const fallbackParent = await page.evaluate(() => {
+    const video = document.querySelector('video');
+    return {
+      parentTag: video.parentElement.tagName,
+      controls: video.controls
+    };
+  });
+  assert.equal(fallbackParent.parentTag, 'BODY', 'video goes back to the page body when its old parent is gone');
+  assert.equal(fallbackParent.controls, true, 'site controls come back after the fallback restore');
+  assert.equal(await page.locator('#old-player').count(), 0, 'the removed old parent stays removed');
 
   await page.waitForTimeout(300);
   assert.deepEqual(pageErrors, [], 'no page errors in the opener or PiP documents');

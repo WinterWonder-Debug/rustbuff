@@ -69,6 +69,7 @@ namespace LockedPipHelper
         private const uint VK_L = 0x4C;
         private const int VK_MENU = 0x12;
 
+        private const string HELPER_VERSION = "1.0.0";
         private const int HELPER_PORT = 39813;
         // Chrome's PiP title bar height in DIPs, used when the extension has
         // not sent the exact inner size yet.
@@ -1003,7 +1004,7 @@ namespace LockedPipHelper
                     return; // One helper is enough.
                 }
 
-                Log("helper start");
+                Log("helper start version " + HELPER_VERSION);
                 bool toggleOk = RegisterHotKey(IntPtr.Zero, HOTKEY_TOGGLE,
                     MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_L);
                 bool exitOk = RegisterHotKey(IntPtr.Zero, HOTKEY_EXIT,

@@ -481,6 +481,8 @@
   let launcherMessage = '';
   let launcherCanOpen = false;
   let launcherIsError = false;
+  let launcherPrimary = null;
+  let launcherOpenLabel = 'Open PiP';
 
   // ---------------------------------------------------------------------------
   // Small helpers
@@ -501,6 +503,14 @@
         reject(error);
       }
     });
+  }
+
+  function getExtensionVersion() {
+    try {
+      return String((chrome.runtime.getManifest() || {}).version || '');
+    } catch (_error) {
+      return '';
+    }
   }
 
   function makeElement(doc, tag, className, text) {
@@ -669,7 +679,13 @@
     badge.innerHTML = LOCK_ICON;
 
     const text = makeElement(document, 'div', 'lp-text');
-    const title = makeElement(document, 'strong', '', 'Locked Picture-in-Picture');
+    const version = getExtensionVersion();
+    const title = makeElement(
+      document,
+      'strong',
+      '',
+      version ? 'Locked Picture-in-Picture v' + version : 'Locked Picture-in-Picture'
+    );
     const message = makeElement(document, 'span', 'lp-message', '');
     text.append(title, message);
 
@@ -680,7 +696,13 @@
     dismissButton.setAttribute('aria-label', 'Close');
 
     openButton.addEventListener('click', () => {
-      openLockedPip();
+      if (launcherPrimary) {
+        const action = launcherPrimary;
+        launcherPrimary = null;
+        action();
+      } else {
+        openLockedPip();
+      }
     });
     dismissButton.addEventListener('click', () => {
       hideLauncher();
@@ -701,20 +723,24 @@
     }
     launcherPanel.classList.toggle('lp-error', launcherIsError);
     launcherRefs.message.textContent = launcherMessage;
+    launcherRefs.openButton.textContent = launcherOpenLabel;
     launcherRefs.openButton.hidden = !launcherCanOpen;
   }
 
-  function showLauncher(message, canOpen, isError) {
+  function showLauncher(message, canOpen, isError, primary, openLabel) {
     ensureLauncher();
     launcherMessage = message;
     launcherCanOpen = Boolean(canOpen);
     launcherIsError = Boolean(isError);
+    launcherPrimary = typeof primary === 'function' ? primary : null;
+    launcherOpenLabel = openLabel || 'Open PiP';
     applyLauncherContent();
 
     launcherPanel.classList.add('lp-show');
     clearTimeout(launcherTimer);
-    // Prompts stay a little longer than errors. Both can be dismissed by hand.
-    launcherTimer = setTimeout(hideLauncher, isError ? 7000 : 10000);
+    // Prompts stay a little longer than errors. A fallback button gets more time
+    // so the user can click it. All of them can be dismissed by hand.
+    launcherTimer = setTimeout(hideLauncher, launcherPrimary ? 15000 : isError ? 7000 : 10000);
   }
 
   function hideLauncher() {
@@ -749,6 +775,39 @@
     } catch (_error) {
       // The window may already be closed.
     }
+  }
+
+  // Fallback for videos that cannot move to the locked player (for example
+  // protected DRM streams). The page video is put back first, then the button
+  // opens Chrome's own floating player. A button click is a user gesture, so
+  // Chrome allows video.requestPictureInPicture() from it.
+  async function openNativePip(video) {
+    if (!video || !video.isConnected) {
+      showLauncher('No video found on this page. Start a video, then try again.', false, true);
+      return;
+    }
+    try {
+      await video.requestPictureInPicture();
+      hideLauncher();
+    } catch (error) {
+      showLauncher(
+        'Chrome could not open its own floating player for this video: ' +
+          String((error && error.message) || 'unknown error'),
+        false,
+        true
+      );
+    }
+  }
+
+  function showMoveFallback(video, reason) {
+    showLauncher(
+      (reason ? reason + ' ' : '') +
+        "Some videos, such as protected streams, cannot move to the locked player. Use Chrome's own floating player for this video instead.",
+      true,
+      true,
+      () => openNativePip(video),
+      'Use Chrome PiP'
+    );
   }
 
   async function openLockedPip() {
@@ -856,15 +915,11 @@
       } catch (_closeError) {
         // Nothing more to do.
       }
-      showLauncher(
-        'The locked player could not start: ' + String((error && error.message) || 'unknown error'),
-        false,
-        true
-      );
+      showMoveFallback(video, 'The locked player could not start: ' + String((error && error.message) || 'unknown error') + '.');
     }
   }
 
-  function setupLockedPip(win, video, claimed) {
+  function setupLockedPip(win, video, claimed, notice) {
     const doc = win.document;
     const pageDoc = document;
 
@@ -933,6 +988,12 @@
     }
     const originalControls = video.controls;
     const originalDisablePictureInPicture = video.disablePictureInPicture;
+    // Remember the parent chain, so the video can still go back to the page
+    // if the site later replaces the original parent.
+    const originalAncestors = [];
+    for (let node = originalParent; node && node !== pageDoc; node = node.parentNode) {
+      originalAncestors.push(node);
+    }
     const placeholder = pageDoc.createComment('locked-pip-placeholder');
     originalParent.insertBefore(placeholder, video);
 
@@ -952,35 +1013,77 @@
 
     video.controls = false;
     video.disablePictureInPicture = true;
-    videoBox.appendChild(video);
-    stage.insertBefore(videoBox, shield);
+    try {
+      videoBox.appendChild(video);
+      stage.insertBefore(videoBox, shield);
+    } catch (moveError) {
+      // Put the video back so the caller can offer Chrome's own PiP.
+      attributeObserver.disconnect();
+      video.controls = originalControls;
+      video.disablePictureInPicture = originalDisablePictureInPicture;
+      if (placeholder.parentNode) {
+        placeholder.parentNode.insertBefore(video, placeholder.nextSibling);
+        placeholder.remove();
+      }
+      throw moveError;
+    }
 
     // Page players (for example YouTube) append their own overlays next to
     // the video, such as the end screen when a video completes, or act on
-    // video.parentElement. Keep the video inside its own box and remove any
-    // extra nodes there, so page overlays cannot cover the PiP controls. If
-    // the page moves or removes the video box, put it back.
+    // video.parentElement. Keep the video inside its own box, put the box
+    // back if the page moves or removes it, and remove any node the page
+    // adds to the PiP document, so page overlays cannot cover the controls.
     let cleanedUp = false;
-    const videoBoxObserver = new win.MutationObserver(() => {
-      if (cleanedUp) {
-        return;
+    const playerNodes = new Set([
+      root,
+      stage,
+      videoBox,
+      video,
+      shield,
+      controls,
+      rewindButton,
+      playButton,
+      forwardButton,
+      closeButton,
+      hint,
+      ...cornerMarks
+    ]);
+    const videoBoxObserver = new win.MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!playerNodes.has(node) && node.parentNode) {
+            node.parentNode.removeChild(node);
+          }
+        }
+        for (const node of record.removedNodes) {
+          if (node === video || node === videoBox) {
+            videoRemovedAt = Date.now();
+          }
+        }
       }
       if (video.parentNode !== videoBox) {
         videoBox.appendChild(video);
       }
-      for (const child of Array.from(videoBox.childNodes)) {
-        if (child !== video) {
-          videoBox.removeChild(child);
-        }
-      }
       if (videoBox.parentNode !== stage) {
         stage.insertBefore(videoBox, shield);
       }
+      // Drop the records made by our own fixes above.
+      videoBoxObserver.takeRecords();
     });
-    videoBoxObserver.observe(videoBox, { childList: true });
-    videoBoxObserver.observe(stage, { childList: true });
+    // Only watch the containers where page nodes can land. Do not watch the
+    // buttons or the hint, because the player changes their child nodes.
+    for (const container of [doc.body, root, stage, videoBox]) {
+      videoBoxObserver.observe(container, { childList: true });
+    }
     let gesture = null;
     let hintTimer = 0;
+    let healthTimer = 0;
+    let emptySince = 0;
+    let videoRemovedAt = 0;
+    let switchingVideo = false;
+    let discardVideo = false;
+    const HEALTH_INTERVAL_MS = 500;
+    const EMPTY_GRACE_MS = 2000;
 
     function showHint(text, duration) {
       hint.textContent = text;
@@ -1391,6 +1494,10 @@
     video.addEventListener('playing', syncPlayButton);
     video.addEventListener('pause', syncPlayButton);
     video.addEventListener('ended', syncPlayButton);
+    video.addEventListener('emptied', onVideoEmptied);
+    video.addEventListener('loadedmetadata', onVideoMediaReady);
+    video.addEventListener('loadeddata', onVideoMediaReady);
+    video.addEventListener('playing', onVideoMediaReady);
     syncPlayButton();
 
     const state = {
@@ -1410,15 +1517,40 @@
       video.removeEventListener('error', onVideoError);
       video.removeEventListener('loadedmetadata', onVideoAspectChange);
       video.removeEventListener('resize', onVideoAspectChange);
+      video.removeEventListener('emptied', onVideoEmptied);
+      video.removeEventListener('loadedmetadata', onVideoMediaReady);
+      video.removeEventListener('loadeddata', onVideoMediaReady);
+      video.removeEventListener('playing', onVideoMediaReady);
 
       video.controls = originalControls;
       video.disablePictureInPicture = originalDisablePictureInPicture;
 
-      if (placeholder.parentNode) {
+      if (discardVideo) {
+        // The site swapped in a new video and dropped this one. Do not put
+        // the old video back on the page.
+        try {
+          video.pause();
+        } catch (_error) {
+          // The video may already be unloaded.
+        }
+        placeholder.remove();
+        return;
+      }
+
+      if (placeholder.parentNode && placeholder.parentNode.isConnected) {
         placeholder.parentNode.insertBefore(video, placeholder.nextSibling);
         placeholder.remove();
       } else if (originalParent.isConnected) {
         originalParent.appendChild(video);
+      } else {
+        // The site replaced the old parent and the placeholder is gone.
+        // Use the nearest connected old ancestor, or the page body.
+        const fallback = originalAncestors.find((node) => node.isConnected) ||
+          (pageDoc.body && pageDoc.body.isConnected ? pageDoc.body : pageDoc.documentElement);
+        placeholder.remove();
+        if (fallback) {
+          fallback.appendChild(video);
+        }
       }
     }
 
@@ -1427,14 +1559,126 @@
         return;
       }
       closeLockedPip();
-      showLauncher(
-        'Playback failed in the locked player, so the video went back to the page. Some protected streams cannot move here.',
-        false,
-        true
-      );
+      showMoveFallback(video, 'Playback failed in the locked player, so the video went back to the page.');
     }
 
     video.addEventListener('error', onVideoError);
+
+    function onVideoEmptied() {
+      if (!emptySince) {
+        emptySince = Date.now();
+      }
+    }
+
+    function onVideoMediaReady() {
+      emptySince = 0;
+    }
+
+    function videoHasMedia(el) {
+      return Boolean(el) && (Boolean(el.srcObject) || Boolean(el.getAttribute('src')) || el.readyState >= 1);
+    }
+
+    // A site that rebuilds its player may put a new video element on the
+    // page and drop the old one. Look for that new video in the player
+    // container, or on the page if the whole container was replaced.
+    function findReplacementVideo() {
+      const candidates = collectVideos().filter((el) =>
+        el !== video &&
+        el.isConnected &&
+        videoHasMedia(el) &&
+        (!el.paused || el.readyState >= 2)
+      );
+      if (candidates.length === 0) {
+        return null;
+      }
+      const container = placeholder.parentNode;
+      if (container && container.isConnected) {
+        return candidates.find((el) => container.contains(el)) || null;
+      }
+      return candidates.find((el) => {
+        try {
+          const rect = el.getBoundingClientRect();
+          return rect.width >= 80 && rect.height >= 45;
+        } catch (_error) {
+          return false;
+        }
+      }) || null;
+    }
+
+    // Move the player to a new video in the same PiP window. The old video
+    // goes back to the page, unless the site had already dropped it.
+    function switchVideo(next) {
+      if (pipState !== state || switchingVideo) {
+        return;
+      }
+      switchingVideo = true;
+      clearInterval(healthTimer);
+      const wasPlaying = !video.paused && !video.ended;
+      if (videoRemovedAt && Date.now() - videoRemovedAt < 2500) {
+        discardVideo = true;
+      }
+      teardown(false);
+      try {
+        setupLockedPip(
+          win,
+          next,
+          windowId === null ? null : { ok: true, windowId },
+          'The site swapped the video. The player now uses the new video.'
+        );
+      } catch (error) {
+        try {
+          if (!win.closed) {
+            win.close();
+          }
+        } catch (_closeError) {
+          // Nothing more to do.
+        }
+        showLauncher(
+          'The site replaced the video, and the locked player could not switch to it: ' +
+            String((error && error.message) || 'unknown error') + '.',
+          false,
+          true
+        );
+        return;
+      }
+      if (wasPlaying && next.paused) {
+        const result = next.play();
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {});
+        }
+      }
+    }
+
+    // If the site reloads the video, the player stays open and keeps its
+    // buttons. If the site clears the video or swaps it for a new one, move
+    // to the new video, or close with a clear message when nothing is left.
+    function checkVideoHealth() {
+      if (pipState !== state || switchingVideo) {
+        return;
+      }
+      const hasMedia = videoHasMedia(video);
+      if (hasMedia) {
+        emptySince = 0;
+      } else if (!emptySince) {
+        emptySince = Date.now();
+      }
+      const removedRecently = Boolean(videoRemovedAt) && Date.now() - videoRemovedAt < 2500;
+      if (!hasMedia || video.paused || video.ended || removedRecently) {
+        const next = findReplacementVideo();
+        if (next) {
+          switchVideo(next);
+          return;
+        }
+      }
+      if (!hasMedia && Date.now() - emptySince >= EMPTY_GRACE_MS) {
+        closeLockedPip();
+        showLauncher(
+          'The site removed or reloaded the video, so the locked player closed. Open the PiP again to keep watching.',
+          false,
+          true
+        );
+      }
+    }
 
     // If the video's own aspect ratio becomes known (or changes), resize the
     // window so the video still fills it with no black borders.
@@ -1511,7 +1755,7 @@
       }).catch(() => {});
     }, 700);
 
-    state.cleanup = () => {
+    function teardown(notifyClosed) {
       if (cleanedUp) {
         return;
       }
@@ -1519,15 +1763,36 @@
       finishGesture();
       clearTimeout(hintTimer);
       clearTimeout(resizeTimer);
+      clearInterval(healthTimer);
       win.removeEventListener('resize', onWindowResize);
+      win.removeEventListener('blur', onBlur);
+      doc.removeEventListener('pointerdown', onDocPointerDownCapture, true);
+      doc.removeEventListener('click', onDocClickCapture, true);
+      doc.removeEventListener('pointermove', onPointerMove);
+      doc.removeEventListener('pointerup', onPointerEnd);
+      doc.removeEventListener('pointercancel', onPointerEnd);
+      doc.removeEventListener('keydown', onKeyDown);
+      doc.removeEventListener('keyup', onKeyUp);
+      doc.removeEventListener('contextmenu', suppress);
+      doc.removeEventListener('selectstart', suppress);
+      doc.removeEventListener('dragstart', suppress);
       restoreVideo();
       if (pipState === state) {
         pipState = null;
       }
-      sendMessage({ type: 'pip-closed' }).catch(() => {});
-    };
+      if (notifyClosed) {
+        sendMessage({ type: 'pip-closed' }).catch(() => {});
+      }
+    }
+
+    state.cleanup = () => teardown(true);
+
+    healthTimer = setInterval(checkVideoHealth, HEALTH_INTERVAL_MS);
 
     pipState = state;
+    if (notice) {
+      showHint(notice, 2600);
+    }
     win.addEventListener('pagehide', () => {
       state.cleanup();
     }, { once: true });

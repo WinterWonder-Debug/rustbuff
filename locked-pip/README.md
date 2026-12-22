@@ -14,7 +14,7 @@ Requires desktop Chrome 124 or newer. Windows, macOS, and Linux are supported by
 ## Use
 
 1. Open a page with an HTML5 video and start playback.
-2. Click the extension icon. A small **Locked Picture-in-Picture** panel appears at the top of the page. Click **Open PiP**.
+2. Click the extension icon. A small **Locked Picture-in-Picture** panel appears at the top of the page, with the extension version (for example `v1.0.0`) in its title. Click **Open PiP**.
    Chrome does not let a toolbar click open a PiP window directly, so this second click is required.
    You can skip both clicks: press **Alt+P** on the page to open or close the player.
 3. The player opens in its own always-on-top window. The page's video is moved into it and moves back when the player closes.
@@ -29,7 +29,7 @@ Requires desktop Chrome 124 or newer. Windows, macOS, and Linux are supported by
 | Close | Click the **X** at the top-right of the video. You can also press **Alt+P** on the original page or click the toolbar icon. Without the Windows helper, the window title-bar **X** also works. |
 | Plain click, tap, or drag on the video | Blocked. The video does not pause, seek, or move. |
 
-The video sits in its own box inside the player, and page overlays that a site adds next to the video (for example a video end screen) are removed from the PiP. So the buttons keep working when a video completes; Play restarts an ended video and Rewind still seeks it.
+The video sits in its own box inside the player, and page nodes that a site adds to the PiP document (for example a video end screen next to the video) are removed from the PiP. So the buttons keep working when a video completes; Play restarts an ended video and Rewind still seeks it. If the site reloads the same video (for example a quality switch), the player stays open and keeps its buttons. If the site swaps in a new video element, the player moves to that new video in the same window. If the site removes the video and gives nothing back to play, the player closes and shows a message on the page.
 
 While a gesture is active, releasing Alt cancels it. The play/pause and skip buttons sit over the bottom of the video and accept a normal click while they are shown. Holding Alt never presses a button: Alt+press on the close X or the buttons starts a move (or a resize near a corner) instead, so a click with Alt held cannot close the player. At all other times that area is part of the locked video, so plain clicks there do nothing.
 
@@ -54,7 +54,7 @@ To use the PiP buttons while the game keeps focus: move the mouse over the PiP v
 
 The helper starts before or after the player opens. When exactly one PiP window is open, the helper finds it by itself within a moment, even if the window was opened before the helper started.
 
-Details: the helper only changes the topmost Chrome window whose size and position match the PiP window that the extension reports. It listens on `127.0.0.1:39813` only, accepts only local requests, and writes a short log to `%TEMP%\locked-pip-helper.log`. It needs 64-bit Windows 10 (1607) or newer. Without the helper running, the extension behaves as before.
+Details: the helper only changes the topmost Chrome window whose size and position match the PiP window that the extension reports. It listens on `127.0.0.1:39813` only, accepts only local requests, and writes a short log to `%TEMP%\locked-pip-helper.log`. The first line of the log shows the helper version (for example `helper start version 1.0.0`). It needs 64-bit Windows 10 (1607) or newer. Without the helper running, the extension behaves as before.
 
 ## Limits
 
@@ -63,7 +63,7 @@ These limits come from Chrome, Windows, and the sites. The extension cannot remo
 - **Without the Windows helper, a click on the PiP window can still take keyboard focus from a game.** Windows makes the clicked always-on-top window active before the page receives the event. A browser extension cannot make a top-level window click-through or non-activating; that needs the included Windows helper, which changes native window styles. With the helper running and another app in front, mouse hover, clicks, and focus theft on the PiP window are stopped.
 - **Chrome's title bar and window edges.** Without the Windows helper, Chrome's PiP title bar stays at the top, and dragging the title bar moves the window without Alt. With the helper running, the title bar is clipped away and the native edges cannot be dragged; the X over the video closes the player, Alt+drag moves the window, and Alt+drag on any corner resizes it. If the helper is not running, Chrome's title bar and native edges still work as usual.
 - **Exclusive fullscreen games may cover the player.** Use borderless or windowed fullscreen so an always-on-top window can stay visible.
-- **Protected streaming video may refuse to move.** The extension finds the page's `<video>` and moves that same element into the custom window. Some DRM players (for example on Disney+, Hulu, Crunchyroll, or Netflix) may stop playback, show a black frame, or throw an error when this happens. If Chrome reports a playback error, the extension moves the video back and shows a message. Paying streaming services were not available for testing, so those sites are unverified. Site subtitles, overlays, and custom player buttons do not move with the video.
+- **Protected streaming video may refuse to move.** The extension finds the page's `<video>` and moves that same element into the custom window. Some DRM players (for example on Disney+, Hulu, Crunchyroll, or Netflix) may stop playback, show a black frame, or throw an error when this happens. If Chrome reports a playback error, or the video cannot move, the extension puts the video back on the page and the panel offers **Use Chrome PiP**. One click on that button opens Chrome's own floating player for the video. Chrome's player is not locked and is not click-through. Paying streaming services were not available for testing, so those sites are unverified. Site subtitles, overlays, and custom player buttons do not move with the video.
 - **Videos inside cross-origin iframes or closed shadow roots may not be found.** Normal top-level players on YouTube and other sites are supported. Only the top frame of each page is scanned.
 - **The site can react to the move.** A site may pause the video, change the layout, or replace the player when its video leaves the page. Press Play in the locked player if that happens.
 - **`chrome://` pages, the Chrome Web Store, and PDF viewers cannot run content scripts.** Clicking the icon there shows a short `!` badge.
@@ -97,6 +97,7 @@ npm test
 - Alt+P opens the player and moves the video.
 - Plain clicks and drags on the video do nothing.
 - Play/pause and +-10 second buttons work, including after the video ends and when the page adds an overlay or moves the video's parent.
+- The player stays open after the site reloads the video, switches to a new video element when the site swaps it, and closes with a message when the site clears the video and leaves nothing to play.
 - Alt+drag moves the window; plain drag does not.
 - Alt+drag on any of the four corners resizes the window and keeps the opposite corner; plain corner drag does not.
 - Closing through the toolbar and through the native window restores the page video.
