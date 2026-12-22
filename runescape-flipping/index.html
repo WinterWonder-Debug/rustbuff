@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ececec">
+  <title>GE Flipper · RuneScape flipping simulator</title>
+  <meta name="description" content="Fan-made Old School RuneScape Grand Exchange flipping simulator with live prices, six offer slots, a 28-slot inventory and a hands-on tutorial.">
+  <link rel="stylesheet" href="styles.css?v=2">
+  <script>try{if(localStorage.getItem('ge-theme')==='dark')document.documentElement.dataset.theme='dark';}catch(e){}</script>
+</head>
+<body>
+  <div class="bg" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="index.html">
+      <div class="brand-mark" aria-hidden="true">GE</div>
+      <div class="brand-text">
+        <div class="brand-title">GE Flipper <span>Old School RuneScape</span></div>
+        <div class="brand-sub">Grand Exchange flipping simulator · live prices</div>
+      </div>
+    </a>
+    <div class="top-meta">
+      <span class="meta-pill is-loading" id="priceStatus">Loading live prices…</span>
+    </div>
+    <div class="top-actions">
+      <nav class="page-nav" aria-label="Pages">
+        <a class="nav-link is-active" href="index.html" aria-current="page">Simulator</a>
+        <a class="nav-link" href="tutorial.html">Tutorial</a>
+      </nav>
+      <button class="btn btn-ghost btn-sm" type="button" id="resetGame" hidden>Reset</button>
+      <button class="btn btn-ghost btn-sm theme-toggle" type="button" id="themeToggle" aria-pressed="false" aria-label="Switch to dark mode"><span class="theme-ico" aria-hidden="true">☾</span><span class="theme-label">Dark</span></button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section class="start" id="startScreen" aria-labelledby="startTitle">
+      <div class="start-card">
+        <div class="start-kicker">Old School RuneScape · Grand Exchange</div>
+        <h1 id="startTitle">Flip items. Grow your coin pile.</h1>
+        <p class="start-lead">Buy items low, wait for them to sell high, and build your money. Prices come live from the Old School RuneScape Wiki.</p>
+
+        <div class="start-label">How much money do you want to start with?</div>
+        <div class="amount-grid" id="amountGrid" role="group" aria-label="Starting cash">
+          <button class="amount-btn" type="button" data-amount="100000"><strong>100K</strong><span>Small start, slow and careful</span></button>
+          <button class="amount-btn is-active" type="button" data-amount="1000000"><strong>1M</strong><span>Good for cheap items</span></button>
+          <button class="amount-btn" type="button" data-amount="10000000"><strong>10M</strong><span>Room to try mid items</span></button>
+          <button class="amount-btn" type="button" data-amount="100000000"><strong>100M</strong><span>Big flips, big risk</span></button>
+          <button class="amount-btn" type="button" data-amount="custom"><strong>Custom</strong><span>Type your own amount</span></button>
+        </div>
+        <div class="preset-row">
+          <label for="customAmount">Starting cash (gp)</label>
+          <input id="customAmount" type="number" min="1000" max="2147483647" step="1000" value="1000000" inputmode="numeric">
+          <span class="start-hint" id="cashHint"></span>
+        </div>
+        <div class="start-actions">
+          <button class="btn btn-primary" type="button" id="startBtn" disabled>Start with 1M gp</button>
+          <span class="start-hint">New to flipping? <a href="tutorial.html">Read the tutorial first</a>.</span>
+        </div>
+        <div class="start-error" id="startError" hidden></div>
+
+        <div class="start-facts">
+          <div class="fact"><strong>6 offer slots</strong><span>Your buy and sell offers fill here.</span></div>
+          <div class="fact"><strong>28 inventory slots</strong><span>One slot holds one item type.</span></div>
+          <div class="fact"><strong>Live market</strong><span>Prices refresh about once a minute.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="game" id="game" hidden aria-label="Flipping simulator">
+      <div class="statbar">
+        <div class="stat" id="statCashBox"><span class="stat-label">Money pouch</span><strong id="statCash">0</strong></div>
+        <div class="stat" id="statInvBox"><span class="stat-label">Inventory value</span><strong id="statInv">0</strong></div>
+        <div class="stat" id="statOffersBox"><span class="stat-label">In offers</span><strong id="statOffers">0</strong></div>
+        <div class="stat" id="statWealthBox"><span class="stat-label">Total wealth</span><strong id="statWealth">0</strong></div>
+        <div class="stat" id="statProfitBox"><span class="stat-label">Profit</span><strong id="statProfit">0</strong></div>
+      </div>
+
+      <div class="game-grid">
+        <section class="panel" aria-labelledby="geTitle">
+          <div class="panel-head">
+            <div>
+              <h2 id="geTitle">Grand Exchange</h2>
+              <p class="panel-sub" id="geSub">6 offer slots · offers end after 4 hours</p>
+            </div>
+            <div class="panel-actions">
+              <button class="btn btn-primary" type="button" id="btnBuy">Buy items</button>
+              <button class="btn" type="button" id="btnSell">Sell items</button>
+            </div>
+          </div>
+          <div class="offer-grid" id="offerGrid"></div>
+          <p class="ge-tip"><span aria-hidden="true">ⓘ</span><span><b>Tip:</b> an offer that fills at once pays the current instant price. A lower buy price or higher sell price can earn more, but it fills slowly or not at all.</span></p>
+        </section>
+
+        <section class="panel" aria-labelledby="invTitle">
+          <div class="panel-head">
+            <div>
+              <h2 id="invTitle">Inventory</h2>
+              <p class="panel-sub" id="invSub">0 / 28 slots used · click an item to sell</p>
+            </div>
+            <div class="pouch" aria-label="Money pouch"><span class="coin" aria-hidden="true"></span><span id="pouchAmount">0</span><span class="pouch-unit">gp</span></div>
+          </div>
+          <div class="inv-grid" id="invGrid"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div><strong>Fan-made simulator.</strong> Not affiliated with Jagex. No real items or gold are involved. Item values are simulations of the Grand Exchange, not predictions of real trades.</div>
+    <div class="footer-src">Item data and live prices: <a href="https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices" target="_blank" rel="noopener">Old School RuneScape Wiki real-time prices API</a> · New to flipping? <a href="tutorial.html">Open the tutorial</a>.</div>
+  </footer>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button class="modal-close" type="button" id="modalClose" aria-label="Close">✕</button>
+      <div class="modal-step" id="searchStep">
+        <h2 id="modalTitle">Buy items</h2>
+        <p class="modal-sub" id="searchHint"></p>
+        <div class="search-row">
+          <input id="searchInput" type="search" placeholder="Search items by name…" autocomplete="off" spellcheck="false" aria-label="Search items">
+          <select id="sortSelect" aria-label="Sort items">
+            <option value="price-desc">Price: high to low</option>
+            <option value="price-asc">Price: low to high</option>
+            <option value="volume-desc">1h volume: high to low</option>
+            <option value="margin-desc">Margin: high to low</option>
+            <option value="name-asc">Name: A to Z</option>
+          </select>
+        </div>
+        <div class="chips" id="catChips" role="group" aria-label="Item categories"></div>
+        <div class="result-list" id="resultList" role="listbox" aria-label="Items"></div>
+        <div class="list-foot" id="listFoot"></div>
+      </div>
+      <div class="modal-step" id="offerStep" hidden></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="engine.js?v=2"></script>
+  <script src="market.js?v=2"></script>
+  <script src="app.js?v=2"></script>
+  <script>
+    (function () {
+      var btn = document.getElementById('themeToggle');
+      if (!btn) return;
+      function sync() {
+        var dark = document.documentElement.dataset.theme === 'dark';
+        btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+        btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+        btn.querySelector('.theme-ico').textContent = dark ? '☀' : '☾';
+        btn.querySelector('.theme-label').textContent = dark ? 'Light' : 'Dark';
+      }
+      btn.addEventListener('click', function () {
+        var dark = document.documentElement.dataset.theme === 'dark';
+        if (dark) delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = 'dark';
+        try { localStorage.setItem('ge-theme', dark ? 'light' : 'dark'); } catch (e) {}
+        sync();
+      });
+      sync();
+    })();
+  </script>
+</body>
+</html>
