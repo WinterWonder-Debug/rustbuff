@@ -15,7 +15,7 @@
   var OFFER_SLOTS = 6;
   var INVENTORY_SLOTS = 28;
   var TICK_SECONDS = 0.25;
-  var ICON_BASE = 'https://oldschool.runescape.wiki/images/';
+  var ICON_BASE = 'prices.php?type=icon&file=';
 
   /* Items that have no Grand Exchange tax (checked against the wiki tax page). */
   var TAX_EXEMPT = new Set([
@@ -134,6 +134,7 @@
     return 'other';
   }
 
+  /* Icons are served through prices.php so the site handles the wiki load and cache. */
   function iconUrl(icon) {
     if (!icon) return '';
     return ICON_BASE + encodeURIComponent(String(icon).replace(/ /g, '_'));
@@ -264,11 +265,29 @@
     return 'in more than a day';
   }
 
-  /* ---------- trade limit (rolling 4 hours) ---------- */
+  /* ---------- trade limit (fixed 4-hour windows) ----------
+     As in the game, buy limits reset at 00:00, 04:00, 08:00, 12:00, 16:00 and
+     20:00 UTC. All buys made since the last reset count toward the limit. */
+
+  function limitWindowStart(now) {
+    var windowMs = LIMIT_WINDOW_SECONDS * 1000;
+    return Math.floor(now / windowMs) * windowMs;
+  }
+
+  function nextLimitReset(now) {
+    return limitWindowStart(now) + LIMIT_WINDOW_SECONDS * 1000;
+  }
+
+  /* Reset time as HH:MM UTC (game time). */
+  function formatResetTime(now) {
+    var d = new Date(nextLimitReset(now));
+    function two(n) { return n < 10 ? '0' + n : '' + n; }
+    return two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ' UTC';
+  }
 
   function cleanBuys(buys, now) {
-    var cutoff = now - LIMIT_WINDOW_SECONDS;
-    return (buys || []).filter(function (b) { return b && b.t > cutoff && b.q > 0; });
+    var start = limitWindowStart(now);
+    return (buys || []).filter(function (b) { return b && b.t >= start && b.q > 0; });
   }
 
   function boughtInWindow(buys, itemId, now) {
@@ -365,6 +384,9 @@
     planFill: planFill,
     estimateSeconds: estimateSeconds,
     describeEta: describeEta,
+    limitWindowStart: limitWindowStart,
+    nextLimitReset: nextLimitReset,
+    formatResetTime: formatResetTime,
     cleanBuys: cleanBuys,
     boughtInWindow: boughtInWindow,
     limitLeft: limitLeft,

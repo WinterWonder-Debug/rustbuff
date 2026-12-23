@@ -95,7 +95,8 @@
   }
 
   function liveStatus() {
-    if (market.updatedAt) setStatus('Live prices · ' + clock(market.updatedAt), '');
+    if (market.fallback) setStatus('Saved prices · ' + clock(market.fallbackTime), 'is-fallback');
+    else if (market.updatedAt) setStatus('Live prices · ' + clock(market.updatedAt), '');
     else if (market.error) setStatus('Live prices are offline', 'is-offline');
     else setStatus('Loading live prices…', 'is-loading');
   }
@@ -709,7 +710,7 @@
       '<button class="qb" type="button" data-action="set-price" data-price="' + item.high + '">Instant buy ' + E.formatFull(item.high) + '</button>';
   }
 
-  /* Buy limit left: filled buys in the last 4 hours plus open buy offers for the same item. */
+  /* Buy limit left: filled buys since the last 4-hour reset plus open buy offers for the same item. */
   function limitLeftApp(item) {
     if (!item.limit) return Infinity;
     var now = Date.now();
@@ -782,6 +783,7 @@
         '<div class="kv"><span>1h avg buy</span><b>' + (item.avgHigh ? E.formatFull(Math.round(item.avgHigh)) : '—') + '</b></div>' +
         '<div class="kv"><span>1h avg sell</span><b>' + (item.avgLow ? E.formatFull(Math.round(item.avgLow)) : '—') + '</b></div>' +
       '</div>' +
+      '<div class="history" id="priceHistory" hidden></div>' +
       '<div class="form-grid">' +
         '<div class="field"><label for="qtyInput">Quantity</label>' +
           '<input id="qtyInput" type="number" min="1" step="1" inputmode="numeric" value="' + (dialog.qty || '') + '">' +
@@ -797,6 +799,89 @@
       '</div>';
 
     updateSummary();
+    loadHistory(item.id, '24h');
+  }
+
+  /* ---------- price history (item offer step) ---------- */
+
+  var historyState = { id: null, lookback: '24h' };
+
+  function historyHeadHtml() {
+    var lb = historyState.lookback;
+    return '<div class="history-head"><span class="history-title">Price history</span>' +
+      '<span class="history-tabs" role="group" aria-label="Price history range">' +
+        '<button class="qb' + (lb === '24h' ? ' is-active' : '') + '" type="button" data-action="history-range" data-lookback="24h">24h</button>' +
+        '<button class="qb' + (lb === '7d' ? ' is-active' : '') + '" type="button" data-action="history-range" data-lookback="7d">7d</button>' +
+      '</span></div>';
+  }
+
+  function historyRangeLabel(sec, span) {
+    var d = new Date(sec * 1000);
+    function two(n) { return n < 10 ? '0' + n : '' + n; }
+    if (span > 36 * 3600) return (d.getMonth() + 1) + '/' + d.getDate();
+    return two(d.getHours()) + ':' + two(d.getMinutes());
+  }
+
+  function historyChartHtml(body) {
+    var rows = (body && Array.isArray(body.data)) ? body.data.slice() : [];
+    rows = rows.filter(function (r) { return r && Number(r.timestamp) > 0; });
+    rows.sort(function (a, b) { return a.timestamp - b.timestamp; });
+    var min = Infinity, max = -Infinity, count = 0;
+    rows.forEach(function (r) {
+      ['avgHighPrice', 'avgLowPrice'].forEach(function (k) {
+        var v = Number(r[k]);
+        if (v > 0) { if (v < min) min = v; if (v > max) max = v; count++; }
+      });
+    });
+    if (!count) return '<div class="history-note">No trades for this item in the last ' + (historyState.lookback === '7d' ? '7 days' : '24 hours') + '.</div>';
+    var W = 600, H = 96, P = 6;
+    var t0 = rows[0].timestamp, t1 = rows[rows.length - 1].timestamp;
+    var tSpan = Math.max(1, t1 - t0);
+    var vSpan = (max - min) || 1;
+    function x(t) { return P + ((t - t0) / tSpan) * (W - 2 * P); }
+    function y(v) { return H - P - ((v - min) / vSpan) * (H - 2 * P); }
+    function path(key) {
+      var d = '', pen = false;
+      rows.forEach(function (r) {
+        var v = Number(r[key]);
+        if (!(v > 0)) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + x(r.timestamp).toFixed(1) + ' ' + y(v).toFixed(1) + ' ';
+        pen = true;
+      });
+      return d.trim();
+    }
+    var hiPath = path('avgHighPrice'), loPath = path('avgLowPrice');
+    var svg = '<svg class="history-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Price history chart for the last ' + (historyState.lookback === '7d' ? '7 days' : '24 hours') + '">' +
+      '<line class="hist-grid" x1="0" y1="' + y(max).toFixed(1) + '" x2="' + W + '" y2="' + y(max).toFixed(1) + '"></line>' +
+      '<line class="hist-grid" x1="0" y1="' + y(min).toFixed(1) + '" x2="' + W + '" y2="' + y(min).toFixed(1) + '"></line>' +
+      (loPath ? '<path class="hist-lo" d="' + loPath + '"></path>' : '') +
+      (hiPath ? '<path class="hist-hi" d="' + hiPath + '"></path>' : '') +
+      '</svg>';
+    return '<div class="history-legend">' +
+        '<span><i class="swatch swatch-hi"></i>Instant buy (avg high)</span>' +
+        '<span><i class="swatch swatch-lo"></i>Instant sell (avg low)</span>' +
+        '<span class="history-range">' + E.formatFull(Math.round(max)) + ' / ' + E.formatFull(Math.round(min)) + ' gp</span>' +
+      '</div>' + svg +
+      '<div class="history-axis"><span>' + historyRangeLabel(t0, tSpan) + '</span><span>' + historyRangeLabel(t1, tSpan) + '</span></div>';
+  }
+
+  function loadHistory(id, lookback) {
+    var box = $('priceHistory');
+    if (!box) return;
+    historyState.id = String(id);
+    historyState.lookback = lookback;
+    box.hidden = false;
+    box.innerHTML = historyHeadHtml() + '<div class="history-note">Loading price history…</div>';
+    var wantId = String(id);
+    market.history(id, lookback).then(function (body) {
+      if (historyState.id !== wantId || historyState.lookback !== lookback || !dialog.item || dialog.item.id !== wantId) return;
+      var b = $('priceHistory');
+      if (b) b.innerHTML = historyHeadHtml() + historyChartHtml(body);
+    }, function () {
+      if (historyState.id !== wantId || historyState.lookback !== lookback || !dialog.item || dialog.item.id !== wantId) return;
+      var b = $('priceHistory');
+      if (b) b.innerHTML = historyHeadHtml() + '<div class="history-note">Price history is not available right now.</div>';
+    });
   }
 
   function currentQty() { return toInt($('qtyInput') ? $('qtyInput').value : 0); }
@@ -825,8 +910,8 @@
       var total = qty * price;
       if (qty > 0 && price > 0 && total > state.cash) errors.push('You need ' + E.formatFull(total - state.cash) + ' more gp for this offer.');
       var lim = limitLeftApp(item);
-      if (lim === 0) errors.push('Buy limit reached for this item. Each buy frees up again 4 hours after it happened.');
-      else if (qty > lim) errors.push('Buy limit: only ' + E.formatFull(lim) + ' more can be bought in this 4-hour window.');
+      if (lim === 0) errors.push('Buy limit reached for this item. It resets at ' + E.formatResetTime(now) + '.');
+      else if (qty > lim) errors.push('Buy limit: only ' + E.formatFull(lim) + ' more can be bought before the reset at ' + E.formatResetTime(now) + '.');
       if (E.invCount(state.inventory, item.id) === 0 && E.invFree(state.inventory) === 0) errors.push('Your inventory is full. Sell an item stack first.');
       rows += '<div class="summary-row"><span>Total cost (held while the offer is open)</span><b>' + E.formatFull(total) + ' gp</b></div>';
       if (plan && qty > 0) {
@@ -942,6 +1027,11 @@
         renderChips(candidateItems());
         renderResults();
         try { $('searchInput').focus(); } catch (e) { /* ignore */ }
+        return;
+      }
+      var rangeBtn = ev.target.closest('[data-action="history-range"]');
+      if (rangeBtn) {
+        if (dialog.item) loadHistory(dialog.item.id, rangeBtn.getAttribute('data-lookback') || '24h');
         return;
       }
       var priceBtn = ev.target.closest('[data-action="set-price"]');

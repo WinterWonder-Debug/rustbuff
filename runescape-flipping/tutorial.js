@@ -65,7 +65,8 @@
   }
 
   function liveStatus() {
-    if (market.updatedAt) setStatus('Live prices · ' + clock(market.updatedAt), '');
+    if (market.fallback) setStatus('Saved prices · ' + clock(market.fallbackTime), 'is-fallback');
+    else if (market.updatedAt) setStatus('Live prices · ' + clock(market.updatedAt), '');
     else if (market.error) setStatus('Live prices are offline', 'is-offline');
     else setStatus('Loading live prices…', 'is-loading');
   }
@@ -405,7 +406,7 @@
       '<p class="lead">Not every item is a good flip. Check three things first: trade volume, buy limit and the margin.</p>' +
       '<ul class="lesson-list">' +
         '<li><b>Trade volume:</b> the number of items traded in the last hour. High volume means your offer fills faster. The top row below trades millions of items per hour.</li>' +
-        '<li><b>Buy limit:</b> the most of one item you can buy in a rolling 4-hour window. Cheap skilling items often allow thousands. Rare gear often allows only 8 or 4.</li>' +
+        '<li><b>Buy limit:</b> the most of one item you can buy in a 4-hour window. The limit resets for all items at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC (game time). Cheap skilling items often allow thousands. Rare gear often allows only 8 or 4.</li>' +
         '<li><b>Margin:</b> profit per item after tax. A 1 gp margin on a cheap item is fine only if it fills in seconds.</li>' +
       '</ul>' +
       '<div class="callout callout-warn"><b>How much to buy?</b> Never spend all your coins on one item. Start with part of your cash, and stay inside the buy limit. If the price drops, you can still trade another day.</div>' +
@@ -877,17 +878,17 @@
       why: 'The tax is 2% of the sale price, rounded down. 2% of 1,000 is 20 gp. The cap is 5M gp per item.'
     },
     {
-      q: 'The buy limit is 8. You already bought 8 of the item in the last 4 hours. Can you buy more now?',
-      options: ['No. Wait until the oldest buy is 4 hours old.', 'Yes. The limit resets with each new offer.', 'Yes, if you offer a higher price.'],
+      q: 'The buy limit is 8. You already bought 8 of the item since the last reset. Can you buy more now?',
+      options: ['No. Wait for the next 4-hour reset.', 'Yes. The limit resets with each new offer.', 'Yes, if you offer a higher price.'],
       answer: 0,
-      why: 'Buy limits count every item you bought in a rolling 4-hour window. Each buy frees up again 4 hours after it happened.'
+      why: 'Buy limits count every item you bought since the last reset. The limit resets for all items at the same time: every 4 hours, at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC.'
     }
   ];
 
   function htmlRules() {
     var cards = [
       ['Offers end after 4 hours', 'If an offer does not fill in 4 hours, it is cancelled. Your coins or items come back. You can also cancel an offer yourself at any time.'],
-      ['Buy limits reset one buy at a time', 'The limit is per item, in a rolling 4-hour window. Each item you bought stops counting 4 hours after you bought it.'],
+      ['Buy limits reset every 4 hours', 'The limit is per item. Every item you bought since the last reset counts. The limit resets for all items at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 UTC.'],
       ['2% tax on most sales', 'The game takes 2% of each sale, rounded down, up to 5M gp per item. Some items are exempt: bonds, low-level food, teleport tablets, tools and a few others.'],
       ['Prices move', 'The instant buy and sell prices change as players trade. A margin you see now can be gone in a minute. Check again before you place an offer.'],
       ['Thin items are slow', 'Rare items trade in small numbers. A big margin looks nice, but your offer can sit for hours. High-volume items fill faster.'],
@@ -1044,6 +1045,7 @@
   function loadPrices() {
     setStatus('Loading live prices…', 'is-loading');
     market.load().then(function () {
+      pricesReady = market.items.length > 0;
       pricesReady = true;
       liveStatus();
       renderLesson(true);

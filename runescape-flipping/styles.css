@@ -138,6 +138,7 @@ img { max-width: 100%; }
 }
 .meta-pill::before { content: "●"; color: var(--green); font-size: 8px; margin-right: 6px; vertical-align: 1px; }
 .meta-pill.is-offline::before { color: var(--red); }
+.meta-pill.is-fallback::before { color: var(--amber); }
 .meta-pill.is-loading::before { color: var(--amber); }
 .top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .page-nav { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--line2); border-radius: 999px; background: var(--panel); }
@@ -433,6 +434,24 @@ html[data-theme="dark"] .fill-box.tone-warn { border-color: #5a4720; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .modal-actions .btn { height: 42px; padding: 0 20px; }
 
+/* ---------- price history ---------- */
+.history { margin-top: 13px; background: var(--surface); border-radius: 13px; padding: 10px 12px 8px; }
+.history-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.history-title { font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.history-tabs { display: flex; gap: 4px; }
+.history-svg { display: block; width: 100%; height: 96px; }
+.hist-grid { stroke: var(--line2); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.hist-hi { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.hist-lo { fill: none; stroke: var(--gold); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.history-legend { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.history-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.history-legend .history-range { margin-left: auto; font-family: var(--mono); }
+.swatch { width: 10px; height: 3px; border-radius: 2px; display: inline-block; }
+.swatch-hi { background: var(--green); }
+.swatch-lo { background: var(--gold); }
+.history-axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); font-family: var(--mono); margin-top: 3px; }
+.history-note { font-size: 12px; color: var(--muted); padding: 8px 0 4px; }
+
 /* ---------- toast ---------- */
 .toast {
   position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 14px); z-index: 80;
@@ -452,7 +471,7 @@ html[data-theme="dark"] .fill-box.tone-warn { border-color: #5a4720; }
 
 /* ---------- tutorial ---------- */
 .tut-wrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 16px; align-items: start; }
-.tut-side { position: sticky; top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px; }
+.tut-side { position: sticky; top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px; min-width: 0; }
 .tut-progress-text { font-size: 12px; font-weight: 700; color: var(--soft); display: flex; justify-content: space-between; margin-bottom: 7px; }
 .tut-progress-text span { color: var(--muted); font-family: var(--mono); font-weight: 600; }
 .tut-side .bar { margin-bottom: 12px; }
@@ -471,7 +490,7 @@ html[data-theme="dark"] .fill-box.tone-warn { border-color: #5a4720; }
 .tut-lesson-btn.is-active .tut-num { background: var(--on-ink); color: var(--ink); }
 .tut-lesson-btn.is-done .tut-num { background: var(--green); color: #fff; }
 html[data-theme="dark"] .tut-lesson-btn.is-done .tut-num { color: #0c1711; }
-.tut-main { display: flex; flex-direction: column; gap: 14px; }
+.tut-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .lesson-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 26px; }
 .lesson-kicker { font-size: 11px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .lesson-card h1 { font-size: clamp(22px, 2.6vw, 30px); margin: 8px 0 10px; letter-spacing: -.02em; }
@@ -561,7 +580,17 @@ html[data-theme="dark"] .tut-finished .big-check { color: #0c1711; }
   .rules-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 620px) {
-  .topbar { padding: 16px 16px 10px; }
+  .topbar { padding: 14px 14px 8px; gap: 10px 12px; }
+  .brand { gap: 9px; }
+  .brand-mark { width: 36px; height: 36px; font-size: 12px; border-radius: 9px; }
+  .brand-title { font-size: 17px; }
+  .brand-title span { display: none; }
+  .brand-sub { font-size: 10.5px; }
+  .top-actions { width: 100%; gap: 6px; }
+  .page-nav { flex: 1 1 100%; }
+  .nav-link { flex: 1; text-align: center; padding: 6px 4px; white-space: nowrap; font-size: 12px; }
+  .top-actions .btn-sm { height: 32px; padding: 0 11px; font-size: 12px; }
+  .top-actions .btn-ghost { flex: 1 1 auto; }
   main { padding: 4px 16px 24px; }
   .footer { padding: 4px 16px 28px; }
   .panel { padding: 14px; border-radius: 16px; }

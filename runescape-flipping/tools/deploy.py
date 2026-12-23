@@ -2,8 +2,9 @@
 
 Local runescape-flipping/ is the single source of truth. The winterwonder.pro
 repo copy (ge/) is the deploy target and is updated only by this
-script, so the two copies cannot drift. prices.php and index.php are part of
-the local source and are copied too, so live prices keep working.
+script, so the two copies cannot drift. prices.php, index.php and tutorial.php
+are part of the local source and are copied too, so live prices, icons and
+fresh page loads keep working.
 
 When styles.css, engine.js, app.js or tutorial.js changed, the matching ?v=N
 number in index.html and tutorial.html is raised in both copies (so browsers
@@ -29,7 +30,7 @@ from pathlib import Path
 REPO_URL = "https://github.com/WinterWonder-Debug/winterwonder.pro.git"
 ROOT = Path(__file__).resolve().parents[1]
 SUBDIR = "ge"
-PROTECTED = ("prices.php", "index.php", "index.html", "tutorial.html")
+PROTECTED = ("prices.php", "index.php", "tutorial.php", "index.html", "tutorial.html")
 VERSIONED = ("styles.css", "engine.js", "market.js", "app.js", "tutorial.js")
 PAGES = ("index.html", "tutorial.html")
 SKIP_DIRS = {".git", "__pycache__", "tools", "tests"}

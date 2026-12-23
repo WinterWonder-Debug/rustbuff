@@ -6,14 +6,29 @@
   <meta name="theme-color" content="#ececec">
   <title>GE Flipper · RuneScape flipping simulator</title>
   <meta name="description" content="Fan-made Old School RuneScape Grand Exchange flipping simulator with live prices, six offer slots, a 28-slot inventory and a hands-on tutorial.">
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="canonical" href="https://winterwonder.pro/ge/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="winterwonder.pro">
+  <meta property="og:title" content="GE Flipper · RuneScape flipping simulator">
+  <meta property="og:description" content="Fan-made Old School RuneScape Grand Exchange flipping simulator with live prices, six offer slots, a 28-slot inventory and a hands-on tutorial.">
+  <meta property="og:url" content="https://winterwonder.pro/ge/">
+  <meta property="og:image" content="https://winterwonder.pro/ge/og-image.png">
+  <meta property="og:image:width" content="1392">
+  <meta property="og:image:height" content="752">
+  <meta property="og:image:alt" content="A gold coin and a rising price chart">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="GE Flipper · RuneScape flipping simulator">
+  <meta name="twitter:description" content="Fan-made Old School RuneScape Grand Exchange flipping simulator with live prices, six offer slots, a 28-slot inventory and a hands-on tutorial.">
+  <meta name="twitter:image" content="https://winterwonder.pro/ge/og-image.png">
+  <link rel="stylesheet" href="styles.css?v=4">
   <script>try{if(localStorage.getItem('ge-theme')==='dark')document.documentElement.dataset.theme='dark';}catch(e){}</script>
 </head>
 <body>
   <div class="bg" aria-hidden="true"></div>
 
   <header class="topbar">
-    <a class="brand" href="index.html">
+    <a class="brand" href="./">
       <div class="brand-mark" aria-hidden="true">GE</div>
       <div class="brand-text">
         <div class="brand-title">GE Flipper <span>Old School RuneScape</span></div>
@@ -26,8 +41,8 @@
     <div class="top-actions">
       <nav class="page-nav" aria-label="Pages">
         <a class="nav-link" href="/" title="Back to winterwonder.pro">← Home</a>
-        <a class="nav-link is-active" href="index.html" aria-current="page">Simulator</a>
-        <a class="nav-link" href="tutorial.html">Tutorial</a>
+        <a class="nav-link is-active" href="./" aria-current="page">Simulator</a>
+        <a class="nav-link" href="tutorial.php">Tutorial</a>
       </nav>
       <button class="btn btn-ghost btn-sm" type="button" id="resetGame" hidden>Reset</button>
       <button class="btn btn-ghost btn-sm theme-toggle" type="button" id="themeToggle" aria-pressed="false" aria-label="Switch to dark mode"><span class="theme-ico" aria-hidden="true">☾</span><span class="theme-label">Dark</span></button>
@@ -56,7 +71,7 @@
         </div>
         <div class="start-actions">
           <button class="btn btn-primary" type="button" id="startBtn" disabled>Start with 1M gp</button>
-          <span class="start-hint">New to flipping? <a href="tutorial.html">Read the tutorial first</a>.</span>
+          <span class="start-hint">New to flipping? <a href="tutorial.php">Read the tutorial first</a>.</span>
         </div>
         <div class="start-error" id="startError" hidden></div>
 
@@ -109,7 +124,7 @@
 
   <footer class="footer">
     <div><strong>Fan-made simulator.</strong> Not affiliated with Jagex. No real items or gold are involved. Item values are simulations of the Grand Exchange, not predictions of real trades.</div>
-    <div class="footer-src">Item data and live prices: <a href="https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices" target="_blank" rel="noopener">Old School RuneScape Wiki real-time prices API</a> · New to flipping? <a href="tutorial.html">Open the tutorial</a>.</div>
+    <div class="footer-src">Item data and live prices: <a href="https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices" target="_blank" rel="noopener">Old School RuneScape Wiki real-time prices API</a> · New to flipping? <a href="tutorial.php">Open the tutorial</a>.</div>
   </footer>
 
   <div class="modal-backdrop" id="modal" hidden>
@@ -138,9 +153,9 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="engine.js?v=3"></script>
-  <script src="market.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="engine.js?v=4"></script>
+  <script src="market.js?v=3"></script>
+  <script src="app.js?v=3"></script>
   <script>
     (function () {
       var btn = document.getElementById('themeToggle');

@@ -96,18 +96,27 @@ check('no market data means no offer plan', () => {
   assert.equal(E.planFill({ side: 'buy', price: 100, high: null, low: null }), null);
 });
 
-check('trade limit counts buys in the last 4 hours', () => {
-  const now = 1000000;
+check('trade limit counts buys since the last 4-hour reset', () => {
+  // 2026-01-01 05:00:00 UTC: the current window started at 04:00 UTC.
+  const now = Date.UTC(2026, 0, 1, 5, 0, 0);
+  const windowStart = Date.UTC(2026, 0, 1, 4, 0, 0);
+  assert.equal(E.limitWindowStart(now), windowStart);
+  assert.equal(E.nextLimitReset(now), Date.UTC(2026, 0, 1, 8, 0, 0));
+  assert.equal(E.formatResetTime(now), '08:00 UTC');
   const buys = [
-    { id: '4151', q: 4, t: now - 3600 },
-    { id: '4151', q: 4, t: now - 5 * 3600 },
-    { id: '4152', q: 3, t: now - 60 }
+    { id: '4151', q: 4, t: now - 1800 },                    // 04:30 UTC, in this window
+    { id: '4151', q: 4, t: windowStart - 60000 },           // 03:59 UTC, before the reset
+    { id: '4152', q: 3, t: windowStart }                    // exactly at the reset, in this window
   ];
   const item = { id: '4151', limit: 8 };
   assert.equal(E.boughtInWindow(buys, '4151', now), 4);
   assert.equal(E.limitLeft(item, buys, now), 4);
   assert.equal(E.limitLeft({ id: '4151', limit: 0 }, buys, now), Infinity);
   assert.equal(E.cleanBuys(buys, now).length, 2);
+  // One second before the reset, the old window is still open.
+  const beforeReset = Date.UTC(2026, 0, 1, 7, 59, 59);
+  assert.equal(E.limitWindowStart(beforeReset), windowStart);
+  assert.equal(E.formatResetTime(beforeReset), '08:00 UTC');
 });
 
 check('inventory keeps 28 slots, one stack per item type', () => {
@@ -126,6 +135,14 @@ check('inventory keeps 28 slots, one stack per item type', () => {
   assert.equal(E.invRemove(inv, '4151', 99), 5);
   assert.equal(E.invFree(inv), 1);
   assert.equal(E.invValue(inv, {}), 0);
+});
+
+check('icon URLs go through the site relay', () => {
+  assert.equal(
+    E.iconUrl('Abyssal whip.png'),
+    'prices.php?type=icon&file=' + encodeURIComponent('Abyssal_whip.png')
+  );
+  assert.equal(E.iconUrl(''), '');
 });
 
 check('categories put common items in the right groups', () => {
