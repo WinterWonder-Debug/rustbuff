@@ -1,7 +1,7 @@
 """Copy the local runescape-flipping/ folder to the winterwonder.pro repo and push.
 
 Local runescape-flipping/ is the single source of truth. The winterwonder.pro
-repo copy (runescapeflipping/) is the deploy target and is updated only by this
+repo copy (ge/) is the deploy target and is updated only by this
 script, so the two copies cannot drift. prices.php and index.php are part of
 the local source and are copied too, so live prices keep working.
 
@@ -28,15 +28,16 @@ from pathlib import Path
 
 REPO_URL = "https://github.com/WinterWonder-Debug/winterwonder.pro.git"
 ROOT = Path(__file__).resolve().parents[1]
-SUBDIR = "runescapeflipping"
+SUBDIR = "ge"
 PROTECTED = ("prices.php", "index.php", "index.html", "tutorial.html")
 VERSIONED = ("styles.css", "engine.js", "market.js", "app.js", "tutorial.js")
 PAGES = ("index.html", "tutorial.html")
 SKIP_DIRS = {".git", "__pycache__", "tools", "tests"}
 SKIP_SUFFIXES = {".pyc", ".log"}
+SKIP_FILES = {"README.md"}
 
 
-def collect(root: Path) -> dict[str, Path]:
+def collect(root: Path, skip_meta: bool = True) -> dict[str, Path]:
     files: dict[str, Path] = {}
     if not root.exists():
         return files
@@ -45,6 +46,8 @@ def collect(root: Path) -> dict[str, Path]:
             continue
         rel = path.relative_to(root)
         if any(part in SKIP_DIRS for part in rel.parts) or path.suffix.lower() in SKIP_SUFFIXES:
+            continue
+        if skip_meta and rel.as_posix() in SKIP_FILES:
             continue
         files[rel.as_posix()] = path
     return files
@@ -124,7 +127,7 @@ def main() -> int:
                 return 1
 
         target_root = repo / SUBDIR
-        target = collect(target_root)
+        target = collect(target_root, skip_meta=False)
 
         # Decide which versioned files differ, so the pages get their ?v= raised.
         changed_assets = [
@@ -158,7 +161,7 @@ def main() -> int:
         print(f"Source: {ROOT}")
         print(f"Target: {target_root}")
         if not (changed or added or removed):
-            print("In sync: local runescape-flipping/ and the winterwonder.pro runescapeflipping/ copy are identical.")
+            print("In sync: local runescape-flipping/ and the winterwonder.pro ge/ copy are identical.")
             return 0
 
         for rel in added:
@@ -195,7 +198,7 @@ def main() -> int:
         staged = git(repo, "diff", "--cached", "--name-only").stdout.split()
         lines = ["Add the RuneScape GE flipping simulator.", ""]
         lines.append("Changed files: " + ", ".join(staged) if staged else "No file list.")
-        lines += ["", "The local runescape-flipping/ folder is the single source of truth; runescapeflipping/",
+        lines += ["", "The local runescape-flipping/ folder is the single source of truth; ge/",
                   "in this repo is a mirror written by tools/deploy.py.", "",
                   "🤖 Generated with Freebuff", "Co-Authored-By: Freebuff <noreply@freebuff.com>"]
         git(repo, "commit", "-q", "-m", "\n".join(lines))

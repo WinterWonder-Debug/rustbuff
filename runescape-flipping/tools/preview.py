@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://prices.runescape.wiki/api/v2/osrs"
-AGENT = "winterwonder-ge-flipper/1.0 (https://winterwonder.pro/runescapeflipping/; price relay)"
+AGENT = "winterwonder-ge-flipper/1.0 (https://winterwonder.pro/ge/; price relay)"
 CACHE_DIR = Path(tempfile.gettempdir()) / "ww-ge-flipper"
 LOOKBACKS = {"6h", "24h", "7d", "30d", "6m", "1y"}
 TYPES = {"mapping": ("/mapping", 86400), "latest": ("/latest", 30), "1h": ("/1h", 120), "5m": ("/5m", 60)}

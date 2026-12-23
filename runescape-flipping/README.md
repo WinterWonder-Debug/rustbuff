@@ -7,9 +7,9 @@ Fan-made Old School RuneScape Grand Exchange flipping simulator with live prices
 
 ## One source of truth
 
-This `runescape-flipping/` folder is the only place to edit the site. The live site is served from the `runescapeflipping/` folder of the `WinterWonder-Debug/winterwonder.pro` repo, and that copy is only written by `tools/deploy.py`. Do not edit the repo copy by hand.
+This `runescape-flipping/` folder is the only place to edit the site. The live site is served from the `ge/` folder of the `WinterWonder-Debug/winterwonder.pro` repo, and that copy is only written by `tools/deploy.py`. Do not edit the repo copy by hand.
 
-Live URL: <https://winterwonder.pro/runescapeflipping/>
+Live URL: <https://winterwonder.pro/ge/>
 
 ## Files
 
@@ -20,7 +20,7 @@ Live URL: <https://winterwonder.pro/runescapeflipping/>
 - `app.js` — simulator page logic and rendering.
 - `tutorial.js` — tutorial lessons, quizzes, and the practice market.
 - `prices.php` — small PHP relay for the wiki API: adds the required descriptive User-Agent, caches responses on the server, gzips the JSON, and returns a clear JSON error when the wiki is down.
-- `index.php` — serves `index.html` when the site is opened as `/runescapeflipping/`.
+- `index.php` — serves `index.html` when the site is opened as `/ge/`.
 - `tools/preview.py` — local preview server (static files + the same price relay in Python, so PHP is not needed on your PC).
 - `tools/test_engine.mjs` — Node checks for `engine.js` (tax, margins, fills, limits, inventory, categories).
 - `tools/deploy.py` — copies this folder (without `tools/`) to the winterwonder.pro repo, bumps the `?v=N` cache values when assets change, commits and pushes.
@@ -28,7 +28,7 @@ Live URL: <https://winterwonder.pro/runescapeflipping/>
 ## How prices work
 
 1. The page asks `prices.php` for three things: `mapping` (item names, limits, icons), `latest` (instant buy `high` and instant sell `low` prices) and `1h` (1-hour averages and trade volume).
-2. `prices.php` fetches them from `https://prices.runescape.wiki/api/v2/osrs/...` with the User-Agent `winterwonder-ge-flipper/1.0 (https://winterwonder.pro/runescapeflipping/; price relay)`.
+2. `prices.php` fetches them from `https://prices.runescape.wiki/api/v2/osrs/...` with the User-Agent `winterwonder-ge-flipper/1.0 (https://winterwonder.pro/ge/; price relay)`.
 3. Server cache times: `latest` 30 s, `1h` 120 s, `mapping` 24 h. The wiki asks for no more than about one request per minute per client; the page refreshes `latest` and `1h` every 60 seconds and only while the tab is visible.
 4. If the wiki fails, the relay serves the last good copy (marked `X-Ge-Cache: stale`). If there is none, it returns HTTP 502 with a JSON error, and the page shows "Live prices are offline" and keeps the prices it already has.
 
@@ -71,9 +71,9 @@ python runescape-flipping/tools/deploy.py             # sync, commit and push to
 python runescape-flipping/tools/deploy.py --repo DIR --no-push   # test against a local clone
 ```
 
-The script needs git with working GitHub credentials for `WinterWonder-Debug/winterwonder.pro`. It mirrors this folder (except `tools/`) into the repo's `runescapeflipping/`, raises the `?v=N` numbers in `index.html` and `tutorial.html` when assets changed, commits and pushes. `prices.php`, `index.php`, `index.html` and `tutorial.html` must exist here; the script stops if any is missing. The site updates after the server's next pull (about 1 minute).
+The script needs git with working GitHub credentials for `WinterWonder-Debug/winterwonder.pro`. It mirrors this folder (except `tools/`) into the repo's `ge/`, raises the `?v=N` numbers in `index.html` and `tutorial.html` when assets changed, commits and pushes. `prices.php`, `index.php`, `index.html` and `tutorial.html` must exist here; the script stops if any is missing. The site updates after the server's next pull (about 1 minute).
 
-If the server's PHP cannot reach `prices.runescape.wiki` (for example, outbound HTTPS disabled or no cURL and no `allow_url_fopen`), `prices.php` returns a 502 JSON error and the page shows "Live prices are offline". Check with `curl -sS "https://winterwonder.pro/runescapeflipping/prices.php?type=latest" | head -c 200` after deploy.
+If the server's PHP cannot reach `prices.runescape.wiki` (for example, outbound HTTPS disabled or no cURL and no `allow_url_fopen`), `prices.php` returns a 502 JSON error and the page shows "Live prices are offline". Check with `curl -sS "https://winterwonder.pro/ge/prices.php?type=latest" | head -c 200` after deploy.
 
 ## Sources and attribution
 

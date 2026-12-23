@@ -14,7 +14,7 @@ header('Access-Control-Allow-Origin: *');
 header('Vary: Accept-Encoding');
 
 const GE_API = 'https://prices.runescape.wiki/api/v2/osrs';
-const GE_AGENT = 'winterwonder-ge-flipper/1.0 (https://winterwonder.pro/runescapeflipping/; price relay)';
+const GE_AGENT = 'winterwonder-ge-flipper/1.0 (https://winterwonder.pro/ge/; price relay)';
 const GE_CACHE_DIR = 'ww-ge-flipper';
 const GE_LOOKBACKS = ['6h', '24h', '7d', '30d', '6m', '1y'];
 
